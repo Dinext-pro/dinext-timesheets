@@ -18,6 +18,24 @@ context("mixed Workflow scenarios in Timesheets", () => {
 		cy.call(`${helper}.cleanup`, {});
 	});
 
+	it("shows one diagram per Workflow and identifies the position on each task", () => {
+		const data = fixture();
+		const group = ".page-container:visible .inner-group-button[data-label='Workflow']";
+		const dialog = ".dinext-workflow-diagram-dialog:visible";
+		cy.login(data.actor, data.password);
+		cy.openDesk(`/app/user-timesheet/${encodeURIComponent(data.parent)}`);
+		cy.get(`${group} > button`).should("be.visible").click();
+		cy.contains(`${group} .dropdown-item`, "Help").should("be.visible").click();
+		cy.get(dialog).should("be.visible");
+		cy.get(`${dialog} .dinext-diagram-route option`).should("have.length", 2);
+		cy.get(`${dialog} .dinext-diagram-node[data-state='Pending Approval']`).click();
+		cy.get(`${dialog} .dinext-diagram-details`).should("contain", data.positions[0]);
+		cy.get(`${dialog} .dinext-diagram-route`).select("1");
+		cy.get(`${dialog} .dinext-diagram-node[data-state='Pending Approval']`).click();
+		cy.get(`${dialog} .dinext-diagram-details`).should("contain", data.positions[1]);
+		cy.get(`${dialog} .dinext-diagram-details`).should("not.contain", data.positions[0]);
+	});
+
 	it("keeps exact child targets, quorum, progress and pending names on the real parent and list", () => {
 		const data = fixture();
 		let requestId;

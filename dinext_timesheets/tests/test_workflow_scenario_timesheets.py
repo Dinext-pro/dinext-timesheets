@@ -5,10 +5,26 @@ from unittest.mock import patch
 
 import frappe
 
+from dinext_timesheets import workflow_form_references
 from dinext_timesheets import workflow_scenario_actions as adapter
 
 
 class TestWorkflowScenarioTimesheets(unittest.TestCase):
+	def test_diagram_position_labels_identify_positions_with_the_same_assignment(self):
+		rows = [
+			frappe._dict(name="UTP-1", project="PROJ-1", project_role="Reviewer"),
+			frappe._dict(name="UTP-2", project="PROJ-1", project_role="Reviewer"),
+			frappe.get_doc({"doctype": "User Timesheet Position", "name": "UTP-3"})
+			if getattr(frappe.local, "site", None) else frappe._dict(name="UTP-3"),
+		]
+		with patch.object(frappe, "get_list", return_value=[frappe._dict(name="PROJ-1", project_name="Demo Project")]):
+			labels = workflow_form_references.diagram_position_labels(None, rows)
+		self.assertEqual(labels, {
+			"UTP-1": "Demo Project · Reviewer · UTP-1",
+			"UTP-2": "Demo Project · Reviewer · UTP-2",
+			"UTP-3": "UTP-3",
+		})
+
 	def option(self, name, workflow, process, uuid, required=False):
 		return {"action": "Approve", "next_state": "Approved", "mode": "vote", "task": f"TASK-{name}",
 			"workflow": workflow, "process_id": process, "transition_uuid": uuid, "comment_is_required": required}

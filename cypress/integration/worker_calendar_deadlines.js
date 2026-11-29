@@ -58,6 +58,28 @@ context("Worker calendar timesheet deadlines", () => {
 		for (const item of seeded) cy.call(`${helper}.cleanup_deadline_ui`, { user: item.user });
 	});
 
+	it("filters timesheet deadline rows by the selected chart metric", () => {
+		cy.login(fixture.user, fixture.password);
+		const report = encodeURIComponent("Timesheet Deadline Discipline");
+		const author = encodeURIComponent(fixture.user);
+		const metric = '[data-fieldname="chart_metric"] select';
+		cy.openDesk(`/app/query-report/${report}?author=${author}&chart_metric=Submission`);
+
+		cy.get(metric).should("have.value", "Submission");
+		cy.get(".report-wrapper")
+			.should("be.visible")
+			.and("contain.text", fixture.timesheet)
+			.and("not.contain.text", fixture.empty)
+			.and("not.contain.text", fixture.pending);
+
+		cy.get(metric).select("Approval");
+		cy.contains(".msg-box", "Nothing to show").should("be.visible");
+		cy.get(".report-wrapper").should("not.be.visible");
+		cy.window().should((win) => {
+			expect(win.frappe.query_report.get_filter_value("author")).to.eq(fixture.user);
+		});
+	});
+
 	it("recalculates on an actual form save and reads overdue independently of the old flag", () => {
 		loginAuthor();
 		cy.openDesk(`/app/user-timesheet/${encodeURIComponent(fixture.timesheet)}`);

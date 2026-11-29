@@ -1,7 +1,56 @@
 import unittest
+from unittest.mock import patch
 
 
 class TestSubmissionDiscipline(unittest.TestCase):
+	def test_deadline_report_filters_timesheets_by_chart_metric(self):
+		from dinext_timesheets.dinext_timesheets.report.timesheet_deadline_discipline.timesheet_deadline_discipline import (
+			execute,
+		)
+
+		result = dict(
+			rows=[
+				dict(
+					timesheet=name,
+					author="Author",
+					submission_status=status,
+					submission_overdue=submission_overdue,
+					overdue_timesheet=approval_overdue,
+				)
+				for name, status, submission_overdue, approval_overdue in [
+					("Overdue submission", "Overdue", True, 0),
+					("Overdue approval", "On Time", False, 1),
+					("Completed late", "Completed Late", False, 0),
+				]
+			],
+			approval_rows=[
+				dict(timesheet="Overdue approval", approver="Approver", discipline_status="Overdue"),
+				dict(timesheet="Overdue approval", approver="Approver", discipline_status="Overdue"),
+				dict(timesheet="Completed late", approver="Approver", discipline_status="Completed Late"),
+			],
+			submission_percent=50,
+			approval_percent=0,
+			overdue_timesheets=1,
+			overdue_positions=2,
+			pending_hours=3,
+		)
+
+		for filters, expected, responsible in [
+			({"chart_metric": "Submission"}, "Overdue submission", "Author"),
+			({"chart_metric": "Approval"}, "Overdue approval", "Approver"),
+			({}, "Overdue approval", "Approver"),
+		]:
+			with (
+				self.subTest(filters=filters),
+				patch("dinext_timesheets.submission_discipline.summary", return_value=result),
+				patch("dinext_common.workflow_approval.email_presentation.full_name", side_effect=str),
+			):
+				_, rows, _, chart, summaries = execute(filters)
+				self.assertEqual([row["timesheet"] for row in rows], [expected])
+				self.assertEqual(chart["data"]["labels"], [responsible])
+				self.assertEqual(chart["data"]["datasets"][0]["values"], [1])
+				self.assertEqual([item["value"] for item in summaries], [50, 0, 1, 2, 3])
+
 	def test_first_submission_result_is_not_replaced_by_resubmission(self):
 		from dinext_timesheets.submission_discipline import submission_result
 

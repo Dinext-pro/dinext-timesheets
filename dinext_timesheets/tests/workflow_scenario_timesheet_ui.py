@@ -98,6 +98,47 @@ def set_check_status(status: str | None = None):
 
 @whitelist_for_tests(methods=["POST"])
 def seed():
+	return _seed()
+
+
+@whitelist_for_tests(methods=["POST"])
+def seed_compact_history():
+	return _seed(compact_history=True)
+
+
+def _compact_position_history(fixture):
+	from dinext_common.workflow_approval import api
+
+	first = fixture.positions[0]
+	second = frappe.get_doc({
+		"doctype": POSITION, "user_timesheet": fixture.parent.name, "user": fixture.reviewer,
+		"status": "Pending Approval", "custom_data": first.custom_data,
+	}).insert(ignore_permissions=True, set_name=fixture.marker + "-A2")
+	fixture.positions.append(second)
+	comment = "Review the current Timesheet position"
+	past_comment = "Review from the previous Timesheet round"
+	previous_user = frappe.session.user
+
+	def vote(user, transition, *, transitioned, comment=None):
+		frappe.set_user(user)
+		task = fixture._task_for(first, user)
+		if not task:
+			raise frappe.ValidationError("The synthetic Timesheet approver has no open task")
+		result = api.vote(task, transition_uuid=fixture.marker + transition, comment=comment)
+		if result["transitioned"] != transitioned:
+			raise frappe.ValidationError("The synthetic Timesheet vote produced an unexpected round outcome")
+
+	try:
+		vote(fixture.reviewer, "-A", transitioned=False, comment=past_comment)
+		vote(fixture.other, "-A", transitioned=True)
+		vote(fixture.reviewer, "-reopen-A", transitioned=True)
+		vote(fixture.reviewer, "-A", transitioned=False, comment=comment)
+	finally:
+		frappe.set_user(previous_user)
+	return {"positions": [first.name, second.name], "comment": comment, "past_comment": past_comment}
+
+
+def _seed(*, compact_history=False):
 	_guard()
 	cleanup()
 	from dinext_timesheets.tests.test_workflow_scenario_timesheet_integration import (
@@ -136,6 +177,7 @@ def seed():
 			update_password(user, PASSWORD)
 			frappe.db.set_value("User", user, "language", "en")
 			frappe.clear_cache(user=user)
+		history = _compact_position_history(fixture) if compact_history else None
 		worker = frappe.get_doc("Worker", {"wuser": fixture.reviewer})
 		data = {
 			"parent": fixture.parent.name, "positions": [row.name for row in fixture.positions],
@@ -155,7 +197,7 @@ def seed():
 		save_snapshot(CACHE, data)
 		frappe.db.commit()
 		fixture._cleanups.clear()
-		return {
+		result = {
 			"parent": fixture.parent.name, "positions": data["positions"], "workflows": data["workflows"],
 			"uuids": [fixture.marker + "-A", fixture.marker + "-B"],
 			"actor": fixture.reviewer, "user": fixture.reviewer, "password": PASSWORD,
@@ -164,6 +206,9 @@ def seed():
 			"action": fixture.action, "reopen_action": fixture.reopen,
 			"initial_state": "Pending Approval", "target_state": "Rejected", "comment_is_required": True,
 		}
+		if history:
+			result["history"] = history
+		return result
 	except Exception:
 		frappe.db.rollback()
 		discard_snapshot(CACHE)

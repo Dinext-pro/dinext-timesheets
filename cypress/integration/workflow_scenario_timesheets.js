@@ -5,6 +5,7 @@ const contextMethod = "dinext_common.workflow_approval.scenarios.api.get_workflo
 const personalTransitions = "dinext_common.workflow_approval.api.get_my_source_transitions";
 const bulkVote = "dinext_common.workflow_approval.api.bulk_vote";
 const helper = "dinext_timesheets.tests.workflow_scenario_timesheet_ui";
+const diagramApi = "/api/method/dinext_common.workflow_approval.diagram";
 
 context("mixed Workflow scenarios in Timesheets", () => {
 	beforeEach(() => {
@@ -34,6 +35,31 @@ context("mixed Workflow scenarios in Timesheets", () => {
 		cy.get(`${dialog} .dinext-diagram-node[data-state='Pending Approval']`).click();
 		cy.get(`${dialog} .dinext-diagram-details`).should("contain", data.positions[1]);
 		cy.get(`${dialog} .dinext-diagram-details`).should("not.contain", data.positions[0]);
+	});
+
+	it("shows details only for the Timesheet route the reader can monitor", () => {
+		const data = fixture();
+		const group = ".page-container:visible .inner-group-button[data-label='Workflow']";
+		const dialog = ".dinext-workflow-diagram-dialog:visible";
+		cy.login(data.diagram_monitor, data.password);
+		cy.openDesk(`/app/user-timesheet/${encodeURIComponent(data.parent)}`);
+		cy.intercept("GET", `**${diagramApi}.get_workflow_diagram*`).as("timesheetDiagram");
+		cy.get(`${group} > button`).should("be.visible").click();
+		cy.contains(`${group} .dropdown-item`, "Help").should("be.visible").click();
+		cy.wait("@timesheetDiagram").then(({ response }) => {
+			const routes = response.body.message.routes;
+			expect(routes.map(route => route.can_monitor)).to.deep.equal([true, false]);
+			return cy.request({
+				url: `${diagramApi}.get_workflow_state_details`, failOnStatusCode: false,
+				qs: { doctype: "User Timesheet", name: data.parent, route_key: routes[1].key, state: data.initial_state },
+			});
+		}).its("status").should("equal", 403);
+
+		cy.get(`${dialog} button.dinext-diagram-node[data-state='Pending Approval']`).click();
+		cy.get(`${dialog} .dinext-diagram-details`).should("contain", data.positions[0]);
+		cy.get(`${dialog} .dinext-diagram-route`).select("1");
+		cy.get(`${dialog} .dinext-diagram-node[role='img'][data-current='true']`).should("be.visible");
+		cy.get(`${dialog} button.dinext-diagram-node, ${dialog} .dinext-diagram-details`).should("not.exist");
 	});
 
 	it("keeps exact child targets, quorum, progress and pending names on the real parent and list", () => {

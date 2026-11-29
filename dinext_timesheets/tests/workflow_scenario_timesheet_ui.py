@@ -103,7 +103,7 @@ def seed():
 	from dinext_timesheets.tests.test_workflow_scenario_timesheet_integration import (
 		TestWorkflowScenarioTimesheetIntegration,
 	)
-	from dinext_common.tests.ui_test_helpers import PASSWORD, _ensure_read_perm
+	from dinext_common.tests.ui_test_helpers import PASSWORD, _ensure_read_perm, _ensure_role, _ensure_user
 
 	previous_conditions = {
 		row.name: row.custom_activation_condition
@@ -123,17 +123,24 @@ def seed():
 			{"position_status": "Rejected", "open_wf_task": 0},
 		])
 		settings.update_child_table("visible_list_statuses")
+		monitor_role = f"{fixture.marker} Diagram Monitor"
+		monitor = f"cy.workflow.diagram.{frappe.generate_hash(length=8)}@example.invalid"
+		_ensure_role(monitor_role)
+		_ensure_user(monitor, "Timesheet Diagram Monitor", [monitor_role, "Desk User", "Dinext_UT_Full_Access"])
+		fixture.workflows[0].append("custom_approval_monitor_roles", {"role": monitor_role})
+		fixture.workflows[0].update_child_table("custom_approval_monitor_roles")
 		for doctype in READ_DOCTYPES:
 			_ensure_read_perm(doctype, fixture.roles[0])
-		for user in (fixture.reviewer, fixture.other):
+			_ensure_read_perm(doctype, monitor_role)
+		for user in (fixture.reviewer, fixture.other, monitor):
 			update_password(user, PASSWORD)
 			frappe.db.set_value("User", user, "language", "en")
 			frappe.clear_cache(user=user)
 		worker = frappe.get_doc("Worker", {"wuser": fixture.reviewer})
 		data = {
 			"parent": fixture.parent.name, "positions": [row.name for row in fixture.positions],
-			"workflows": [row.name for row in fixture.workflows], "users": [fixture.reviewer, fixture.other],
-			"roles": fixture.roles, "actions": [fixture.action, fixture.reopen],
+			"workflows": [row.name for row in fixture.workflows], "users": [fixture.reviewer, fixture.other, monitor],
+			"roles": [*fixture.roles, monitor_role], "actions": [fixture.action, fixture.reopen],
 			"previous_conditions": previous_conditions, "previous_rules": previous_rules,
 			"previous_visible_rules": previous_visible_rules,
 			"dependencies": [("Worker", worker.name), ("Timesheet Template", fixture.template.name),
@@ -152,6 +159,7 @@ def seed():
 			"parent": fixture.parent.name, "positions": data["positions"], "workflows": data["workflows"],
 			"uuids": [fixture.marker + "-A", fixture.marker + "-B"],
 			"actor": fixture.reviewer, "user": fixture.reviewer, "password": PASSWORD,
+			"diagram_monitor": monitor,
 			"actor_name": fixture.reviewer_name, "other": fixture.other, "other_name": fixture.other_name,
 			"action": fixture.action, "reopen_action": fixture.reopen,
 			"initial_state": "Pending Approval", "target_state": "Rejected", "comment_is_required": True,

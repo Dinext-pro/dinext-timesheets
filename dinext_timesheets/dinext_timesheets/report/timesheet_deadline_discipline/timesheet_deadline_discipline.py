@@ -11,7 +11,9 @@ def execute(filters=None):
 	from dinext_timesheets.submission_discipline import overdue_chart, summary
 
 	result = summary(filters)
-	data = result["rows"]
+	metric = (filters or {}).get("chart_metric", "Approval")
+	overdue_field = "submission_overdue" if metric == "Submission" else "overdue_timesheet"
+	data = [row for row in result["rows"] if row[overdue_field]]
 	for row in data:
 		row["submission_status_label"] = _(row["submission_status"])
 	columns = [
@@ -45,7 +47,7 @@ def execute(filters=None):
 			("Hours awaiting approval", "pending_hours"),
 		]
 	]
-	return columns, data, None, overdue_chart(result, (filters or {}).get("chart_metric", "Approval")), summaries
+	return columns, data, None, overdue_chart(result, metric), summaries
 
 
 def execute_snapshot_report(filters: dict | None = None):

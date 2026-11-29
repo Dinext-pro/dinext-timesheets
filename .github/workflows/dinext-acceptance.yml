@@ -31,7 +31,7 @@ jobs:
       DINEXT_NOTIFICATIONS_ENABLED: 'false'
       DINEXT_DOCS_AGENT_ENABLED: '0'
       DINEXT_WIKI_PUBLISH_ENABLED: '0'
-      WORKFLOW_COMMON_SHA: de5d703938dae87e9917e43d3a4ed2ac1b6f3eb4
+      WORKFLOW_COMMON_SHA: 2b05f0c4070b06cc05bf689add1f6d7d231a4952
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:

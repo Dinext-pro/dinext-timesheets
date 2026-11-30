@@ -183,7 +183,9 @@ describe("Delegated User Timesheet", () => {
 			cy.window().should((win) => {
 				const label = encodeURIComponent(win.__("Workflow"));
 				const entries = win.$(`.inner-group-button[data-label="${label}"] .dropdown-menu a`);
-				expect(entries.toArray().map((entry) => entry.textContent.trim())).to.deep.eq([win.__("Edit")]);
+				expect(entries.toArray().map((entry) => entry.textContent.trim())).to.have.members([
+					win.__("Help"), win.__("Edit"),
+				]);
 			});
 			pendingRounds(name).should("not.be.empty");
 			transition(name, "Edit", "Rework", true);

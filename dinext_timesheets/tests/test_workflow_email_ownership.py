@@ -88,6 +88,7 @@ class TestWorkflowEmailOwnership(unittest.TestCase):
         self.assertIsNone(domain_email_template(tasks[:1], "digest_template"))
 
     def test_common_can_resolve_its_own_templates_without_timesheets_installed(self):
+        from dinext_common.workflow_approval.email_migration import migration_policy_for
         from dinext_common.workflow_approval.email_templates import domain_email_profiles, renderable_email_templates
 
         with patch.object(frappe, "get_hooks", return_value=[]):
@@ -95,6 +96,7 @@ class TestWorkflowEmailOwnership(unittest.TestCase):
             self.assertIn("Dinext Workflow Digest", templates)
             self.assertNotIn(DIGEST, templates)
             self.assertNotIn("User Timesheet Position", domain_email_profiles())
+            self.assertEqual(migration_policy_for("UTP Workflow"), {})
 
     def test_installed_timesheets_supply_the_initial_utp_mail_profile(self):
         from dinext_common.workflow_approval.email_migration import configure_workflow

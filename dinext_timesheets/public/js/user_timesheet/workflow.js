@@ -18,6 +18,10 @@ function requestId() {
 
 export function clearWorkflowButtons(frm) {
 	const group = __(WORKFLOW_GROUP);
+	if (frm._ut_wf_help) {
+		frm.remove_custom_button(__("Help"), group);
+		frm._ut_wf_help = false;
+	}
 	for (const label of frm._ut_wf_button_labels || []) {
 		frm.remove_custom_button(label, group);
 		frm.remove_custom_button(__(label), group);
@@ -192,6 +196,11 @@ export async function processUTWorkflow(frm) {
 	bindUnsavedWorkflowHide(frm);
 	if (timesheetNeedsSave(frm)) {
 		return;
+	}
+
+	if (frappe.dinext?.workflowDiagramAvailable?.(frm)) {
+		frm.add_custom_button(__("Help"), () => frappe.dinext.openWorkflowDiagram(frm), __(WORKFLOW_GROUP));
+		frm._ut_wf_help = true;
 	}
 
 	const response = await frappe.dinext

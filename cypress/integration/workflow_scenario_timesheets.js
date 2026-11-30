@@ -5,6 +5,7 @@ const contextMethod = "dinext_common.workflow_approval.scenarios.api.get_workflo
 const personalTransitions = "dinext_common.workflow_approval.api.get_my_source_transitions";
 const bulkVote = "dinext_common.workflow_approval.api.bulk_vote";
 const helper = "dinext_timesheets.tests.workflow_scenario_timesheet_ui";
+const diagramApi = "/api/method/dinext_common.workflow_approval.diagram";
 
 context("mixed Workflow scenarios in Timesheets", () => {
 	beforeEach(() => {
@@ -16,6 +17,49 @@ context("mixed Workflow scenarios in Timesheets", () => {
 		cy.login();
 		cy.openDesk();
 		cy.call(`${helper}.cleanup`, {});
+	});
+
+	it("shows one diagram per Workflow and identifies the position on each task", () => {
+		const data = fixture();
+		const group = ".page-container:visible .inner-group-button[data-label='Workflow']";
+		const dialog = ".dinext-workflow-diagram-dialog:visible";
+		cy.login(data.actor, data.password);
+		cy.openDesk(`/app/user-timesheet/${encodeURIComponent(data.parent)}`);
+		cy.get(`${group} > button`).should("be.visible").click();
+		cy.contains(`${group} .dropdown-item`, "Help").should("be.visible").click();
+		cy.get(dialog).should("be.visible");
+		cy.get(`${dialog} .dinext-diagram-route option`).should("have.length", 2);
+		cy.get(`${dialog} .dinext-diagram-node[data-state='Pending Approval']`).click();
+		cy.get(`${dialog} .dinext-diagram-details`).should("contain", data.positions[0]);
+		cy.get(`${dialog} .dinext-diagram-route`).select("1");
+		cy.get(`${dialog} .dinext-diagram-node[data-state='Pending Approval']`).click();
+		cy.get(`${dialog} .dinext-diagram-details`).should("contain", data.positions[1]);
+		cy.get(`${dialog} .dinext-diagram-details`).should("not.contain", data.positions[0]);
+	});
+
+	it("shows details only for the Timesheet route the reader can monitor", () => {
+		const data = fixture();
+		const group = ".page-container:visible .inner-group-button[data-label='Workflow']";
+		const dialog = ".dinext-workflow-diagram-dialog:visible";
+		cy.login(data.diagram_monitor, data.password);
+		cy.openDesk(`/app/user-timesheet/${encodeURIComponent(data.parent)}`);
+		cy.intercept("GET", `**${diagramApi}.get_workflow_diagram*`).as("timesheetDiagram");
+		cy.get(`${group} > button`).should("be.visible").click();
+		cy.contains(`${group} .dropdown-item`, "Help").should("be.visible").click();
+		cy.wait("@timesheetDiagram").then(({ response }) => {
+			const routes = response.body.message.routes;
+			expect(routes.map(route => route.can_monitor)).to.deep.equal([true, false]);
+			return cy.request({
+				url: `${diagramApi}.get_workflow_state_details`, failOnStatusCode: false,
+				qs: { doctype: "User Timesheet", name: data.parent, route_key: routes[1].key, state: data.initial_state },
+			});
+		}).its("status").should("equal", 403);
+
+		cy.get(`${dialog} button.dinext-diagram-node[data-state='Pending Approval']`).click();
+		cy.get(`${dialog} .dinext-diagram-details`).should("contain", data.positions[0]);
+		cy.get(`${dialog} .dinext-diagram-route`).select("1");
+		cy.get(`${dialog} .dinext-diagram-node[role='img'][data-current='true']`).should("be.visible");
+		cy.get(`${dialog} button.dinext-diagram-node, ${dialog} .dinext-diagram-details`).should("not.exist");
 	});
 
 	it("keeps exact child targets, quorum, progress and pending names on the real parent and list", () => {
@@ -214,5 +258,98 @@ context("mixed Workflow scenarios in Timesheets", () => {
 			expect(win.cur_frm.page.wrapper[0].inert).to.equal(false);
 		});
 		cy.get(".modal:visible, .modal-backdrop, #freeze").should("not.exist");
+	});
+});
+
+context("Timesheet positions grouped by Workflow round", () => {
+	const dialog = ".dinext-workflow-diagram-dialog:visible";
+	const table = `${dialog} .dinext-diagram-table-compact`;
+	const group = ".page-container:visible .inner-group-button[data-label='Workflow']";
+	const rounds = `${table} tbody.dinext-diagram-round-group`;
+	const current = `${rounds}[data-round='0']`;
+	const past = `${rounds}[data-round='1']`;
+	const heading = "tr.dinext-diagram-round";
+	const positions = "tr.dinext-diagram-position";
+	const tasks = "tr.dinext-diagram-task";
+	const position = (round, name) => `${round} ${positions}[data-reference='${name}']`;
+	const positionTasks = (round, name) => cy.get(position(round, name)).nextUntil(positions).filter(tasks);
+
+	beforeEach(() => {
+		cy.login();
+		cy.openDesk();
+		cy.call(`${helper}.seed_compact_history`, {}).its("body.message")
+			.then(data => Cypress.env("workflowScenarioTimesheet", data));
+	});
+	afterEach(() => {
+		cy.login();
+		cy.openDesk();
+		cy.call(`${helper}.cleanup`, {});
+	});
+
+	it("keeps each position inside its current or past round in one compact table", () => {
+		const data = fixture();
+		const [first, second] = data.history.positions;
+		cy.login(data.diagram_monitor, data.password);
+		cy.openDesk(`/app/user-timesheet/${encodeURIComponent(data.parent)}`);
+		cy.intercept("GET", `**${diagramApi}.get_workflow_diagram*`).as("timesheetHistoryRoutes");
+		cy.get(`${group} > button`).should("be.visible").click();
+		cy.contains(`${group} .dropdown-item`, "Help").should("be.visible").click();
+		cy.wait("@timesheetHistoryRoutes").then(({ response }) => {
+			const routes = response.body.message.routes;
+			expect(routes.filter(route => route.can_monitor)).to.have.length(1);
+			cy.get(`${dialog} .dinext-diagram-route`).select(String(routes.findIndex(route => route.can_monitor)));
+		});
+		cy.get(`${dialog} button.dinext-diagram-node[data-state='Pending Approval']`).click();
+		cy.get(`${dialog} .dinext-diagram-details table`).should("have.length", 1)
+			.and("have.class", "dinext-diagram-table-compact");
+		cy.get(`${table} thead tr`).should("have.length", 1).find("th").should(($headers) => {
+			expect([...$headers].map(header => header.textContent.trim())).to.deep.equal(["Responsible", "Status", "Deadline"]);
+		});
+		cy.get(rounds).should(($rounds) => {
+			expect([...$rounds].map(row => row.dataset.round)).to.deep.equal(["0", "1"]);
+		});
+		cy.get(current).find(heading).should("have.length", 1).and("contain.text", "Current round")
+			.and("have.attr", "data-current", "true");
+		cy.get(past).find(heading).should("have.length", 1).and("contain.text", "Previous round")
+			.and("have.class", "dinext-diagram-past-round").and("have.attr", "data-current", "false");
+		cy.get(current).find(positions).should(($positions) => {
+			expect([...$positions].map(row => row.dataset.reference)).to.have.members([first, second]);
+		});
+		cy.get(past).find(positions).should("have.length", 1).and("contain.text", first)
+			.and("have.attr", "data-reference", first);
+
+		cy.get(position(current, first)).should("contain.text", first);
+		cy.get(position(current, second)).should("contain.text", second);
+		positionTasks(current, first).should("have.length", 2);
+		positionTasks(current, first).filter("[data-status='Working']").should("have.length", 1)
+			.and("contain.text", data.other_name);
+		positionTasks(current, first).filter("[data-status='Completed']").should("have.length", 1)
+			.find(".dinext-diagram-task-status").should("contain.text", data.action).within(() => {
+				cy.get(".dinext-diagram-task-comment").should("have.text", data.history.comment);
+				cy.get(".dinext-diagram-task-date").invoke("text").should("match", /\d/);
+			});
+		positionTasks(current, second).should(($tasks) => {
+			expect([...$tasks].map(row => row.dataset.status)).to.deep.equal(["Working", "Working"]);
+		});
+		positionTasks(current, second).find(".dinext-diagram-task-comment").should("not.exist");
+		positionTasks(past, first).should(($tasks) => {
+			expect($tasks).to.have.length(2);
+			expect([...$tasks].every(row => row.classList.contains("dinext-diagram-past-round"))).to.equal(true);
+			expect($tasks).to.contain.text(data.history.past_comment);
+		});
+
+		cy.viewport(320, 800);
+		for (const theme of ["light", "dark"]) {
+			cy.window().then(win => win.frappe.ui.set_theme(theme));
+			cy.get("html").should("have.attr", "data-theme", theme);
+			cy.get(`${dialog} .modal-dialog`).should(($modal) => {
+				const { left, right } = $modal[0].getBoundingClientRect();
+				expect(left).to.be.at.least(0);
+				expect(right).to.be.at.most(320);
+			});
+			positionTasks(current, first).contains(".dinext-diagram-task-comment", data.history.comment)
+				.scrollIntoView().should("be.visible");
+			cy.screenshot(`workflow-timesheet-position-history-phone-${theme}`, { capture: "viewport" });
+		}
 	});
 });

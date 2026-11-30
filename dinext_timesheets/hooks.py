@@ -486,6 +486,10 @@ workflow_approval_form_references = {
     "User Timesheet": "dinext_timesheets.workflow_form_references.timesheet_positions",
 }
 
+workflow_approval_diagram_reference_labels = {
+    "User Timesheet": "dinext_timesheets.workflow_form_references.diagram_position_labels",
+}
+
 workflow_approval_localization = {
     "UTP Workflow": "dinext_timesheets.workflow_localization.label_rules",
     "AFL Workflow": "dinext_timesheets.workflow_localization.leave_label_rules",

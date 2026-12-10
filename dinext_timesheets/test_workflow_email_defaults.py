@@ -43,14 +43,14 @@ class TestWorkflowEmailDefaults(unittest.TestCase):
     def test_fixture_keeps_current_timesheet_management_routes(self):
         import json
         from pathlib import Path
-        workflows=json.loads((Path(__file__).parent/'fixtures/workflow.json').read_text())
+        workflows=json.loads((Path(__file__).parent/'setup/defaults/workflow.json').read_text())
         workflow=next(w for w in workflows if w['name']=='UTP Workflow')
         management=[r for r in workflow['transitions']if r['allowed']=='Dinext_Worker']
         self.assertEqual(len(management),4)
         for row in management:
             self.assertEqual(row.get('allow_self_approval'),1)
             self.assertNotIn('custom_timesheet_management_action',row)
-            self.assertIn('timesheet_from',row['condition'])
-            self.assertIn('date desc, idx desc',row['condition'])
+            self.assertIsNone(row['condition'])
+            self.assertTrue(row['custom_transition_uuid'])
         edit=next(r for r in management if r['state']=='Pending Approval')
         self.assertEqual(edit['action'],'Edit')

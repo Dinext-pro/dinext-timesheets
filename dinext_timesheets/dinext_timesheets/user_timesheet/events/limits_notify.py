@@ -15,6 +15,8 @@ POSITION = "User Timesheet Position"
 
 
 def schedule_limit_notice(position, round_id: str) -> None:
+	if frappe.flags.suppress_workflow_mail:
+		return
 	if position.doctype == POSITION and position.status in PENDING_POSITION_STATUSES:
 		frappe.enqueue(
 			notify_task_limit_if_pending,

@@ -5,6 +5,9 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import frappe
 
 from dinext_timesheets.setup.dinext_hub import register_dinext_hub_items
@@ -25,6 +28,40 @@ def detach_owned_project_team_fields() -> None:
 
 	delete_fields({"Project Team Details": list(OWNED_PROJECT_TEAM_FIELDS)}, delete=0)
 	frappe.clear_cache(doctype="Project Team Details")
+
+
+def before_install() -> None:
+	frappe.flags.seed_timesheets_workflow_configuration = "dinext_timesheets" not in frappe.get_installed_apps()
+
+
+def seed_initial_workflow_configuration() -> None:
+	from frappe.modules.import_file import import_doc
+
+	for filename in ("role.json", "custom_docperm.json", "doctype_permission.json", "workflow.json"):
+		path = Path(frappe.get_app_path("dinext_timesheets", "setup", "defaults", filename))
+		for record in json.loads(path.read_text(encoding="utf-8")):
+			doctype = record["doctype"]
+			identity = {
+				"Custom DocPerm": ("parent", "role", "permlevel", "if_owner"),
+				"DocType Permission": ("ref_doctype",),
+				"Workflow": ("document_type",),
+			}.get(doctype, ("name",))
+			if not frappe.db.exists(doctype, {key: record[key] for key in identity}):
+				import_doc(record, path=str(path))
+
+
+def seed_workflow_configuration_on_install() -> None:
+	"""Apply editable defaults after the first fixture sync, once per app installation."""
+	if frappe.flags.seed_timesheets_workflow_configuration:
+		from dinext_timesheets.patches.v1_0.install_empty_timesheet_workflows import (
+			execute as seed_empty_timesheets,
+		)
+		from dinext_timesheets.timesheet_settings import seed_default_rules
+
+		seed_initial_workflow_configuration()
+		seed_default_rules()
+		seed_empty_timesheets()
+		frappe.flags.seed_timesheets_workflow_configuration = False
 
 
 def after_install() -> None:
@@ -51,14 +88,3 @@ def after_migrate() -> None:
 	from dinext_timesheets.setup.deadlines import configure_deadline_metadata
 
 	configure_deadline_metadata()
-	from dinext_timesheets.patches.v1_0.configure_parallel_workflows_v2 import (
-		execute as configure_parallel_workflows,
-	)
-
-	configure_parallel_workflows()
-	from dinext_timesheets.setup.workflow_deadlines import configure_utp_deadlines
-	configure_utp_deadlines()
-
-	from dinext_timesheets.setup.utp_edit_action import reconcile_open_rounds
-
-	reconcile_open_rounds()

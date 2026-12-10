@@ -31,6 +31,14 @@ class TestWorkflowLimitNotifications(unittest.TestCase):
 		self.assertTrue(enqueue.call_args.kwargs["enqueue_after_commit"])
 		self.assertEqual(enqueue.call_args.kwargs["round_id"], "round-1")
 
+	def test_preparing_existing_rounds_keeps_limit_mail_suppressed(self):
+		with (
+			patch.object(frappe, "flags", frappe._dict(suppress_workflow_mail=True)),
+			patch.object(frappe, "enqueue") as enqueue,
+		):
+			limits_notify.schedule_limit_notice(self.position, "migrated-round")
+		enqueue.assert_not_called()
+
 	def test_dispatch_skips_a_round_that_closed_before_commit(self):
 		with (
 			patch.object(limits_notify, "_lock_position", return_value=self.position),

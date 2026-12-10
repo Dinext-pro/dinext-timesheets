@@ -1,11 +1,12 @@
 """Preserve Workflow Task read access alongside Timesheets role overrides."""
 
 import frappe
+from dinext_common.workflow_approval.lifecycle import is_engine_enabled
 
 
 def restore_workflow_task_base_read(*, during_cutover: bool = False) -> None:
 	"""Keep standard document and report access with Timesheets role overrides."""
-	if not during_cutover and not frappe.conf.get("enable_parallel_workflow_approval"):
+	if not during_cutover and not is_engine_enabled():
 		return
 	from dinext_common.workflow_approval.permissions import supports_final_task_permission_queries
 

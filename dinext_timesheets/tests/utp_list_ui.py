@@ -13,6 +13,7 @@ from dinext_common.tests.ui_test_helpers import (
 	_manual_task,
 	_transition,
 )
+from dinext_common.workflow_approval.lifecycle import is_engine_enabled
 from frappe.tests.ui_test_helpers import whitelist_for_tests
 from frappe.utils import add_days, get_first_day, nowdate
 
@@ -90,7 +91,7 @@ def cleanup_utp_list():
 @whitelist_for_tests
 def seed_utp_list():
 	cleanup_utp_list()
-	if not frappe.conf.get("enable_parallel_workflow_approval"):
+	if not is_engine_enabled():
 		frappe.throw("Parallel workflow approval is required for this fixture")
 	_ensure_role(ROLE)
 	for doctype in (

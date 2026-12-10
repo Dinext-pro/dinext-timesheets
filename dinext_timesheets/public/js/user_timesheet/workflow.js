@@ -17,18 +17,17 @@ function requestId() {
 }
 
 export function clearWorkflowButtons(frm) {
-	const group = __(WORKFLOW_GROUP);
+	frm._ut_wf_gen = null;
+	const group = frm._ut_wf_group;
 	if (frm._ut_wf_help) {
 		frm.remove_custom_button(__("Help"), group);
-		frm._ut_wf_help = false;
 	}
 	for (const label of frm._ut_wf_button_labels || []) {
 		frm.remove_custom_button(label, group);
-		frm.remove_custom_button(__(label), group);
-		frm.remove_custom_button(label);
-		frm.remove_custom_button(__(label));
 	}
+	frm._ut_wf_help = false;
 	frm._ut_wf_button_labels = [];
+	frm._ut_wf_group = undefined;
 }
 
 /** New or Not Saved: same flag as the orange form pill. */
@@ -41,10 +40,7 @@ function bindUnsavedWorkflowHide(frm) {
 		return;
 	}
 	frm._ut_wf_dirty_bound = true;
-	frm.$wrapper.on("dirty.utWorkflow", () => {
-		frm._ut_wf_gen = (frm._ut_wf_gen || 0) + 1;
-		clearWorkflowButtons(frm);
-	});
+	frm.$wrapper.on("dirty.utWorkflow", () => clearWorkflowButtons(frm));
 }
 
 async function refreshTimesheet(frm) {
@@ -186,40 +182,96 @@ function applyTimesheetAction(frm, transition) {
 	return ask();
 }
 
-/** Position workflow actions the current user can apply. */
+function addTransitionButton(frm, label, click, group) {
+	const page = frm.page;
+	const existing = page.menu.children("li.user-action");
+	const button = page.add_inner_button(label, click, group);
+	const menuLabel = group ? `${group} > ${label}` : label;
+	// Frappe's shortcut handler indexes rendered text. Match the original label for removal.
+	page.menu.children("li.user-action").not(existing).find(".menu-item-label")
+		.attr("data-label", encodeURIComponent(menuLabel));
+	return button;
+}
+
+function transitionTexts(actions) {
+	const names = actions.map((transition) => __(transition.action));
+	const reserved = new Set(names);
+	return actions.map((transition, index) => {
+		const name = names[index];
+		if (names.indexOf(name) === names.lastIndexOf(name)) return name;
+
+		const next = transition.next_state
+			? [transition.next_state]
+			: (transition.targets || transition.positions || []).map((target) => target.next_state);
+		const destinations = [...new Set(next.filter(Boolean).map((state) => __(state)))];
+		const base = destinations.length ? `${name} (${frappe.utils.comma_and(destinations)})` : name;
+		let text = base;
+		for (let occurrence = 1; reserved.has(text); occurrence += 1) {
+			text = `${base} (${occurrence})`;
+		}
+		reserved.add(text);
+		return text;
+	});
+}
+
+/** Workflow actions available to the current user on the Timesheet form. */
 export async function processUTWorkflow(frm) {
 	if (!frm) {
 		return;
 	}
-	const gen = (frm._ut_wf_gen = (frm._ut_wf_gen || 0) + 1);
 	clearWorkflowButtons(frm);
 	bindUnsavedWorkflowHide(frm);
 	if (timesheetNeedsSave(frm)) {
 		return;
 	}
 
-	if (frappe.dinext?.workflowDiagramAvailable?.(frm)) {
-		frm.add_custom_button(__("Help"), () => frappe.dinext.openWorkflowDiagram(frm), __(WORKFLOW_GROUP));
-		frm._ut_wf_help = true;
-	}
-
+	const target = frappe.dinext.captureWorkflowForm(frm);
+	const generation = (frm._ut_wf_gen = Symbol());
+	const isCurrent = () => frm._ut_wf_gen === generation && !frm._ut_refresh_pending &&
+		target.isCurrent() && !timesheetNeedsSave(frm);
 	const response = await frappe.dinext
-		.workflowRequest(POSITION_ACTIONS, { timesheet_name: frm.doc.name })
+		.workflowRequest(POSITION_ACTIONS, { timesheet_name: target.name })
 		.catch(() => null);
-	if (gen !== frm._ut_wf_gen || timesheetNeedsSave(frm)) {
+	if (!isCurrent()) {
 		return;
 	}
 
-	frm._ut_wf_button_labels = [];
-	for (const transition of response?.actions || []) {
+	const actions = response?.actions || [];
+	const group = actions.length > 2 ? __(WORKFLOW_GROUP) : undefined;
+	frm._ut_wf_group = group;
+	const labels = transitionTexts(actions);
+	for (const [index, transition] of actions.entries()) {
+		const text = labels[index];
 		const label =
-			frappe.dinext?.workflowTransitionLabel?.(transition) ||
-			frappe.dinext?.workflowActionLabel?.(transition.action) || __(transition.action);
-		frm.add_custom_button(
+			frappe.dinext?.workflowTransitionLabel?.(transition, text) ||
+			frappe.dinext?.workflowActionLabel?.(transition.action, text) || frappe.utils.escape_html(text);
+		const button = addTransitionButton(
+			frm,
 			label,
-			() => applyTimesheetAction(frm, transition),
-			__(WORKFLOW_GROUP)
+			() => isCurrent() && applyTimesheetAction(frm, transition),
+			group
 		);
-		frm._ut_wf_button_labels.push(label);
+		if (button) {
+			button.addClass("dinext-timesheet-workflow-action");
+			frm._ut_wf_button_labels.push(label);
+		}
+	}
+
+	if (frappe.dinext?.workflowDiagramAvailable?.(frm)) {
+		const label = __("Help");
+		const help = frm.add_custom_button(
+			label,
+			() => isCurrent() && frappe.dinext.openWorkflowDiagram(frm),
+			group
+		);
+		if (help) {
+			frm._ut_wf_help = true;
+			help.addClass("dinext-timesheet-workflow-help");
+			if (!group) {
+				help.addClass("icon-btn")
+					.attr({ title: label, "aria-label": label })
+					.html(frappe.utils.icon("help", "sm"));
+			}
+		}
 	}
 }

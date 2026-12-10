@@ -214,6 +214,9 @@ Not permitted to edit this timesheet,Нет права редактироват�
 The timesheet end date does not match its reporting period,Дата окончания ТШ не соответствует отчётному периоду
 A new timesheet must be a draft,Новый ТШ должен быть черновиком
 The position must belong to the timesheet worker,Позиция должна относиться к работнику из ТШ
+Timesheet Worker,Сотрудник из ТШ
+Timesheet Worker and Team Lead at Period Start,Сотрудник и тимлид на начало периода
+Timesheet Worker and Team Lead at Period End,Сотрудник и тимлид на конец периода
 A new position must be in editing,Новая позиция должна иметь статус «Редактирование»
 Change the position status through its Workflow,Измените статус через Workflow позиции
 Use the position Workflow to change the timesheet status,"Чтобы изменить статус ТШ, используйте Workflow позиций"
@@ -313,3 +316,15 @@ h,ч.,WorkflowTimesheetHours
 "Worker {0} has no Timesheet Template.","У исполнителя {0} не указан шаблон таймшита.",""
 "Timesheet Template {0} has no Working Hours On Date.","В шаблоне таймшита {0} не указан справочник дат исключений.",""
 "{0} {1} does not cover the leave period.","{0} {1} не покрывает период отсутствия.",""
+Return to Editing,Вернуть к редактированию
+Worker and Team Lead,Сотрудник и тимлид
+Team Lead at,Тимлид на дату
+Period Start,Начало периода
+Period End,Конец периода
+From State,Исходное состояние
+To State,Целевое состояние
+Allowed Role,Разрешённая роль
+Not permitted to perform this timesheet operation,Недостаточно прав для этой операции с табелем
+The timesheet operation is no longer available,Операция с табелем больше недоступна
+The timesheet accounting update failed. Retry the Workflow action.,Не удалось обновить данные учёта табеля. Повторите действие Workflow.
+Review how the activation condition and selection order interact with {0}.,Проверьте условие активации и порядок выбора с учётом действующих маршрутов {0}.

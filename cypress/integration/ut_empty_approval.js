@@ -1,17 +1,30 @@
+import { timesheetWorkflowControl } from "../support/timesheet_workflow.js";
+
 const fixtureMethod = "dinext_timesheets.tests.empty_timesheet_ui";
 const applyMethod = "dinext_timesheets.workflow_approval.apply_timesheet_position_action";
+const sourceApplyMethod = "frappe.model.workflow.apply_workflow";
 
-function clickWorkflowAction(action) {
-	cy.window().then((win) => {
-		const group = `.inner-group-button[data-label="${encodeURIComponent(win.__("Workflow"))}"]`;
-		cy.get(`${group} button`).click();
-		const label = Cypress._.escapeRegExp(win.__(action));
-		cy.contains(`${group} .dropdown-menu a`, new RegExp(`^\\s*${label}\\s*$`, "u")).click();
-	});
+function isolatedWorkflow(fixture, name, field, active) {
+	const result = { state: "Approved", doc_status: "0", allow_edit: "All" };
+	if (field === "custom_empty_timesheet_workflow_state") {
+		result.update_field = "ut_status";
+		result.update_value = "Approved";
+	}
+	return {
+		doctype: "Workflow",
+		workflow_name: name,
+		document_type: "User Timesheet",
+		workflow_state_field: field,
+		is_active: active,
+		custom_activation_condition: `doc.name == ${JSON.stringify(fixture.name)} and doc.timesheet_from == ${JSON.stringify(fixture.user)}`,
+		states: [{ state: "Draft", doc_status: "0", allow_edit: "All" }, result],
+		transitions: [{ state: "Draft", next_state: "Approved", action: "Approve", allowed: "Dinext_Worker" }],
+	};
 }
 
 describe("Empty timesheet workflow", () => {
 	let fixture;
+	const reviewWorkflows = [];
 
 	before(() => {
 		cy.login();
@@ -25,6 +38,9 @@ describe("Empty timesheet workflow", () => {
 		if (fixture) {
 			cy.login();
 			cy.openDesk("/app");
+			for (const name of reviewWorkflows) {
+				cy.call("frappe.client.delete", { doctype: "Workflow", name });
+			}
 			cy.call(`${fixtureMethod}.cleanup`, { name: fixture.name });
 		}
 	});
@@ -35,37 +51,43 @@ describe("Empty timesheet workflow", () => {
 			cy.openDesk(`/app/user-timesheet/${encodeURIComponent(fixture.name)}`);
 		});
 		cy.window().should((win) => {
-			const menu = win.cur_frm?.page.get_inner_group_button(win.__("Workflow"));
-			expect(menu?.text()).to.contain(win.__("Approve"));
+			expect(timesheetWorkflowControl(win, "Approve").length).to.eq(1);
 		});
 		cy.window().then((win) => win.cur_frm.dirty());
 		cy.window().should((win) => {
-			const menu = win.cur_frm.page.get_inner_group_button(win.__("Workflow"));
-			expect(menu?.text() || "").not.to.contain(win.__("Approve"));
+			expect(timesheetWorkflowControl(win, "Approve").length).to.eq(0);
 		});
 		cy.reload();
 		cy.window().should((win) => {
-			const menu = win.cur_frm?.page.get_inner_group_button(win.__("Workflow"));
-			expect(menu?.text()).to.contain(win.__("Approve"));
+			expect(timesheetWorkflowControl(win, "Approve").length).to.eq(1);
 		});
 
-		cy.intercept("POST", `**/api/method/${applyMethod}`).as("transition");
-		clickWorkflowAction("Approve");
-		cy.wait("@transition").should(({ request, response }) => {
+		cy.intercept("POST", `**/api/method/${sourceApplyMethod}`).as("approve");
+		cy.get(".actions-btn-group:visible [data-toggle=dropdown]").click();
+		cy.screenshot("empty-timesheet-approval-action", { capture: "viewport" });
+		cy.window().then((win) => {
+			const label = Cypress._.escapeRegExp(win.__("Approve"));
+			cy.contains(".actions-btn-group:visible .dropdown-menu a", new RegExp(`^\\s*${label}\\s*$`, "u")).click();
+		});
+		cy.wait("@approve").should(({ request, response }) => {
 			const args = typeof request.body === "string"
 				? Object.fromEntries(new URLSearchParams(request.body))
 				: request.body;
-			expect(args.scope).to.equal("timesheet");
+			const source = typeof args.doc === "string" ? JSON.parse(args.doc) : args.doc;
+			expect(source).to.include({ name: fixture.name, doctype: "User Timesheet" });
+			expect(args.workflow).to.equal(fixture.workflow);
+			expect(args.task_name).to.be.a("string").and.not.be.empty;
+			expect(args.transition_uuid).to.be.a("string").and.not.be.empty;
 			expect(response.statusCode).to.equal(200);
 		});
 		cy.window().should((win) => {
 			expect(win.cur_frm?.doc.ut_status).to.eq("Approved");
 			expect(win.cur_frm.doc.ut_approval_date).to.be.a("string").and.not.be.empty;
-			const menu = win.cur_frm.page.get_inner_group_button(win.__("Workflow"));
-			expect(menu?.text()).to.contain(win.__("Return to Editing"));
+			expect(timesheetWorkflowControl(win, "Return to Editing").length).to.eq(1);
 		});
 
-		clickWorkflowAction("Return to Editing");
+		cy.intercept("POST", `**/api/method/${applyMethod}`).as("transition");
+		cy.clickWorkflowAction("Return to Editing", "empty-timesheet-approved-return-action");
 		cy.window().then((win) => {
 			cy.get(".modal:visible").contains("button", win.__("Continue")).click();
 		});
@@ -73,8 +95,29 @@ describe("Empty timesheet workflow", () => {
 		cy.window().should((win) => {
 			expect(win.cur_frm?.doc.ut_status).to.eq("Rework");
 			expect(win.cur_frm.doc.ut_approval_date ?? "").to.eq("");
-			const menu = win.cur_frm.page.get_inner_group_button(win.__("Workflow"));
-			expect(menu?.text()).to.contain(win.__("Approve"));
+			expect(timesheetWorkflowControl(win, "Approve").length).to.eq(1);
+		});
+		cy.screenshot("empty-timesheet-reopened", { capture: "viewport" });
+	});
+
+	it("shows the existing synthetic route when enabling another empty timesheet Workflow", () => {
+		cy.login();
+		cy.openDesk("/app");
+		cy.then(() => {
+			const existing = `${fixture.name}-route-review-existing`;
+			const proposed = `${fixture.name}-route-review-proposed`;
+			for (const row of [
+				isolatedWorkflow(fixture, existing, "ut_status", 1),
+				isolatedWorkflow(fixture, proposed, "custom_empty_timesheet_workflow_state", 0),
+			]) {
+				cy.call("frappe.client.insert", { doc: row }).its("body.message.name").then((name) => reviewWorkflows.push(name));
+			}
+			cy.openDesk(`/app/workflow/${encodeURIComponent(proposed)}`);
+			cy.get('.page-container:visible [data-fieldname="is_active"] .input-area input[type=checkbox]:enabled')
+				.should("be.visible").check();
+			cy.get(".page-container:visible .primary-action").click();
+			cy.contains(".modal:visible .msgprint", existing).should("be.visible");
+			cy.screenshot("empty-timesheet-existing-workflow-warning", { capture: "viewport" });
 		});
 	});
 });

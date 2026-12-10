@@ -43,40 +43,36 @@ context(
 			cy.call(`${api}.cleanup_workflow_styles`);
 		});
 
-		it("Timesheet form menu", () => {
-			cy.login();
+		it("Timesheet form buttons", () => {
+			cy.login(fixture.user, fixture.password);
 			cy.intercept("**/api/method/dinext_timesheets.dinext_timesheets.user_timesheet.api.get_timesheet_context*")
 				.as("timesheetContext");
 			cy.visit(`/app/user-timesheet/${encodeURIComponent(fixture.timesheet)}`);
 			cy.wait("@timesheetContext").its("response.statusCode").should("eq", 200);
 			for (const theme of ["light", "dark"]) {
 				setTheme(theme);
-				const button = '.page-container:visible .inner-group-button[data-label="Workflow"] > button';
-				cy.get(button).then(($button) => {
-					if (!$button.parent().find(".dropdown-menu").is(":visible")) {
-						cy.get(button).click();
-					}
-				});
-				cy.get(".inner-group-button .dinext-workflow-transition").should("be.visible");
+				cy.get('.page-container:visible .inner-group-button[data-label="Workflow"]').should("not.exist");
+				cy.get(".page-container:visible button.dinext-timesheet-workflow-action").should("have.length", 2)
+					.find(".dinext-workflow-transition").should("be.visible");
 				checkOption(
-					'.inner-group-button .dinext-workflow-transition[data-workflow-style="success"]',
+					'button.dinext-timesheet-workflow-action .dinext-workflow-transition[data-workflow-style="success"]',
 					"success",
 					"--text-on-green"
 				);
 				checkOption(
-					'.inner-group-button .dinext-workflow-transition[data-workflow-style="danger"]',
+					'button.dinext-timesheet-workflow-action .dinext-workflow-transition[data-workflow-style="danger"]',
 					"danger",
 					"--text-on-red"
 				);
 				cy.get(
-					'.inner-group-button .dinext-workflow-transition[data-workflow-style="success"] svg'
+					'button.dinext-timesheet-workflow-action .dinext-workflow-transition[data-workflow-style="success"] svg'
 				).should("exist");
 				cy.screenshot(`timesheet-workflow-${theme}`, { capture: "viewport" });
 			}
 		});
 
 		it("Position list choices", () => {
-			cy.login();
+			cy.login(fixture.user, fixture.password);
 			cy.visit("/app/user-timesheet-position?name=" + encodeURIComponent(fixture.position));
 			cy.get(".dinext-utp-action-select").should("be.visible");
 			for (const theme of ["light", "dark"]) {

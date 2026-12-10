@@ -40,8 +40,8 @@ function formHarness(api) {
     document: { body: { classList: { add() {} } } },
     window: { UserTimesheet: api },
     frappe: {
-      require(_assets, ready) {
-        ready();
+      require() {
+        return Promise.resolve();
       },
       ui: {
         form: {
@@ -74,8 +74,7 @@ test("restores Workflow controls when Frappe refreshes during a dashboard load",
   // refresh_header clears these before dispatching the next refresh handler.
   form.buttons = [];
   form.doc.modified = "2";
-  refresh();
-  const completion = form._ut_load_promise;
+  const completion = refresh();
   dashboard.resolve();
   await completion;
   assert.deepEqual(form.buttons, ["Submit for Approval"]);
@@ -94,12 +93,13 @@ test("coalesces rapid refreshes and finishes with the latest card controls", asy
     showTimesheetDashboard: async () => {},
   });
   refresh();
+  await tick();
+  let completion;
   for (const name of ["second", "third", "latest"]) {
     form.doc = { name, modified: name };
     form.buttons = [];
-    refresh();
+    completion = refresh();
   }
-  const completion = form._ut_load_promise;
   mount.resolve();
   await completion;
   assert.deepEqual(form.buttons, ["latest"]);
@@ -203,6 +203,7 @@ test("uses shared approver rendering and tooltips while preserving unrelated mes
   harness.addMessage("Other blue message", "blue");
   harness.addMessage("Other orange message", "orange");
   harness.addMessage("Other message", "gray");
+  harness.form.doc.ut_status = "Pending Approval";
   await harness.show();
   await harness.show();
   assert.deepEqual(harness.messages.map((item) => item.text), [
@@ -212,8 +213,16 @@ test("uses shared approver rendering and tooltips while preserving unrelated mes
   ]);
   assert.equal(harness.messages.filter((item) => item.classes.includes("dinext-timesheet-deadline")).length, 1);
   assert.equal(harness.form.ut.rows[0].approver_tooltip, "Shared Alice");
-  assert.ok(harness.snapshot().includes("ut-show-connections"));
   assert.ok(harness.snapshot().includes("round-1"));
+  assert.ok(!harness.snapshot().includes("ut-show-connections"));
+
+  harness.form.doc.ut_status = "Approved";
+  await harness.show();
+  assert.deepEqual(harness.messages.map((item) => item.text), [
+    "Other blue message", "Other orange message", "Other message",
+    "Timesheet is overdue. Submission deadline: 2026-11-01",
+  ]);
+  assert.ok(harness.snapshot().includes("ut-show-connections"));
 });
 
 for (const state of ["new", "missing name", "empty", "pending failure"]) {

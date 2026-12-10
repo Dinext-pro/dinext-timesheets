@@ -485,8 +485,10 @@ def migrate():
 
 
 def guard_parallel_migration():
-	"""Leave legacy sites unchanged until the explicit Common cutover."""
-	if not frappe.conf.get("enable_parallel_workflow_approval"):
+	"""Check legacy positions before upgrading an enabled site's workflow."""
+	from dinext_common.workflow_approval.lifecycle import is_engine_enabled
+
+	if not is_engine_enabled():
 		return
 	plan = preflight()
 	if plan.has_changes():
@@ -499,5 +501,7 @@ def guard_parallel_migration():
 
 
 def execute():
-	if frappe.conf.get("enable_parallel_workflow_approval"):
+	from dinext_common.workflow_approval.lifecycle import is_engine_enabled
+
+	if is_engine_enabled():
 		return migrate()

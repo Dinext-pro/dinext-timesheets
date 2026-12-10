@@ -17,6 +17,7 @@ from dinext_timesheets.dinext_timesheets.user_timesheet.status import (
 	position_workflow_state,
 )
 from dinext_timesheets.timesheet_status import (
+	APPROVED_TIMESHEET_STATUSES,
 	PARENT_APPROVED,
 	PARENT_DRAFT as DRAFT,
 	PARENT_PENDING as PENDING,
@@ -970,36 +971,31 @@ def vote_timesheet_positions(
 	return {"timesheet": parent.name, "results": results, "messages": messages}
 
 
-def _position_action_items(doc) -> list[dict]:
-	"""Show configured management actions alongside the caller’s own votes."""
-	from frappe.model.workflow import get_transitions
+def _position_action_items(doc, parent) -> list[dict]:
+	"""Use native Actions in Frappe mode and personal votes in Common mode."""
+	from frappe.model.workflow import get_transitions, get_workflow_name, has_approval_access
 
-	from dinext_timesheets.dinext_timesheets.user_timesheet.permissions import (
-		is_timesheet_management_transition,
-		timesheet_management_transitions,
-	)
+	from dinext_common.workflow_approval.scenarios.compat import document_scope
 
 	enabled = _enabled()
-	transitions = []
-	if frappe.has_permission(doc, "write", ignore_share_permissions=True):
-		try:
-			transitions = get_transitions(doc)
-		except (frappe.ValidationError, frappe.PermissionError):
-			pass
-
-	items = [
-		{
-			"action": row["action"],
-			"next_state": row["next_state"],
-			"comment_is_required": bool(row.get("custom_comment_is_required")),
-			"mode": "domain",
-		}
-		for row in transitions
-		if row.get("action") and row.get("next_state")
-		and (not enabled or is_timesheet_management_transition(row))
-	]
+	with document_scope(doc):
+		workflow = get_workflow_name(doc.doctype)
+		if not workflow:
+			return []
+		if not enabled and frappe.has_permission(doc, "write", ignore_share_permissions=True):
+			try:
+				transitions = get_transitions(doc)
+			except (frappe.ValidationError, frappe.PermissionError):
+				return []
+			return [{
+				"action": row.action, "next_state": row.next_state, "mode": "domain",
+				"comment_is_required": bool(row.get("custom_comment_is_required")),
+				"transition_uuid": row.get("custom_transition_uuid"), "workflow": workflow,
+				"confirm_return_to_editing": (parent.ut_status in APPROVED_TIMESHEET_STATUSES
+					and _native_reopens_timesheet(row.next_state)),
+			} for row in transitions if has_approval_access(frappe.session.user, doc, row)]
 	if not enabled:
-		return items
+		return []
 
 	task_names = frappe.get_all(
 		"Workflow Task",
@@ -1009,28 +1005,38 @@ def _position_action_items(doc) -> list[dict]:
 			"approver": frappe.session.user,
 			"status": "Working",
 			"round_status": "Open",
+			"workflow": workflow,
 		},
 		pluck="name",
 		limit=2,
 	)
 	if len(task_names) != 1:
-		return items
+		return []
+
+	from dinext_common.workflow_approval import engine
 
 	task = frappe.get_doc("Workflow Task", task_names[0])
-
-	management_actions = {row.action for row in timesheet_management_transitions(doc)}
-	items.extend(
+	task.check_permission("read")
+	resolve_eligible = getattr(engine, "eligible_task_transition_uuids", None)
+	eligible = resolve_eligible(task, source=doc) if resolve_eligible else None
+	return [
 		{
-			"action": row.action,
-			"next_state": row.next_state,
-			"comment_is_required": bool(row.comment_is_required),
-			"mode": "vote",
-			"task": task.name,
+			"action": row.action, "next_state": row.next_state, "mode": "vote", "task": task.name,
+			"comment_is_required": bool(row.comment_is_required), "transition_uuid": row.transition_uuid,
 		}
 		for row in task.available_workflow_transitions
-		if row.action and row.next_state and row.action not in management_actions
+		if row.action and row.next_state
+		and (eligible is None or row.transition_uuid in eligible)
+	]
+
+
+def _native_reopens_timesheet(position_status: str) -> bool:
+	from dinext_timesheets.timesheet_settings import usable_position_rules
+
+	return any(
+		rule["position_status"] == position_status and rule["timesheet_status"] not in APPROVED_TIMESHEET_STATUSES
+		for rule in usable_position_rules()
 	)
-	return items
 
 
 @frappe.whitelist()
@@ -1060,8 +1066,11 @@ def _legacy_timesheet_position_actions(timesheet_name: str) -> dict[str, object]
 	current: dict[str, str] = {}
 	for name in position_names:
 		doc = frappe.get_doc("User Timesheet Position", name)
+		if not frappe.has_permission(doc, "read"):
+			current[name] = ""
+			continue
 		current[name] = str(position_workflow_state(doc) or "")
-		for item in _position_action_items(doc):
+		for item in _position_action_items(doc, parent):
 			row = grouped.setdefault(
 				item["action"],
 				{
@@ -1076,10 +1085,7 @@ def _legacy_timesheet_position_actions(timesheet_name: str) -> dict[str, object]
 			)
 			row["confirm_return_to_editing"] = bool(
 				row["confirm_return_to_editing"]
-				or (
-					current[name] == POSITION_APPROVED
-					and item["next_state"] == EDITING
-				)
+				or item.get("confirm_return_to_editing")
 			)
 			row["positions"].append(
 				{
@@ -1087,6 +1093,8 @@ def _legacy_timesheet_position_actions(timesheet_name: str) -> dict[str, object]
 					"mode": item["mode"],
 					"task": item.get("task"),
 					"next_state": item["next_state"],
+					"transition_uuid": item.get("transition_uuid"),
+					"workflow": item.get("workflow"),
 				}
 			)
 	from dinext_timesheets.timesheet_settings import (
@@ -1131,7 +1139,9 @@ def apply_timesheet_position_action(
 		from dinext_timesheets import empty_timesheet_workflow, workflow_scenario_actions
 
 		if scope == empty_timesheet_workflow.SCOPE:
-			return empty_timesheet_workflow.apply_action(timesheet_name, action, request_id)
+			return empty_timesheet_workflow.apply_action(
+				timesheet_name, action, request_id, comment=comment, targets=targets,
+			)
 		if scope is None and workflow_scenario_actions.is_active():
 			from dinext_common.workflow_approval.api import _round_error_response
 
@@ -1175,22 +1185,13 @@ def _legacy_apply_timesheet_position_action(timesheet_name, action, comment, req
 		for processed, position in enumerate(positions, start=1):
 			if position["mode"] != "vote":
 				if _enabled():
-					from dinext_common.workflow_approval.engine import apply_domain_transition
+					frappe.throw(_("No unique active Workflow Task is available for this action"), frappe.PermissionError)
+				from frappe.model.workflow import apply_workflow
 
-					apply_domain_transition(
-						"User Timesheet Position",
-						position["name"],
-						position["next_state"],
-						reason=_("Timesheet action {0}").format(action),
-						actor=frappe.session.user,
-					)
-				else:
-					from frappe.model.workflow import apply_workflow
-
-					apply_workflow(
-						frappe.get_doc("User Timesheet Position", position["name"]),
-						action,
-					)
+				apply_workflow(
+					frappe.get_doc("User Timesheet Position", position["name"]),
+					action,
+				)
 				results.append({"name": position["name"], "transitioned": True})
 			elif not _task_no_longer_matches_source(position["task"]):
 				from dinext_common.workflow_approval.engine import (
@@ -1203,6 +1204,7 @@ def _legacy_apply_timesheet_position_action(timesheet_name, action, comment, req
 						cast_vote(
 							position["task"],
 							action=action,
+							transition_uuid=position["transition_uuid"],
 							comment=comment,
 							request_id=f"{request_id or frappe.generate_hash(length=16)}:{processed - 1}",
 							completion_source="Bulk",
@@ -1217,7 +1219,7 @@ def _legacy_apply_timesheet_position_action(timesheet_name, action, comment, req
 	finally:
 		frappe.flags.defer_timesheet_rollup = previous_defer
 	parent.reload()
-	if positions and _enabled():
+	if _enabled() and any(result.get("transitioned") for result in results):
 		sample = frappe.get_doc(
 			"User Timesheet Position",
 			positions[-1]["name"],
@@ -1459,7 +1461,9 @@ def _save_system_task(task) -> None:
 
 def notify_task_limit_if_pending(position_name: str) -> None:
 	"""Handle an old queued job without guessing which round it belonged to."""
-	from dinext_timesheets.dinext_timesheets.user_timesheet.events.limits_notify import notify_task_limit_if_pending
+	from dinext_timesheets.dinext_timesheets.user_timesheet.events.limits_notify import (
+		notify_task_limit_if_pending,
+	)
 
 	notify_task_limit_if_pending(position_name)
 

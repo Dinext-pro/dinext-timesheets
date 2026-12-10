@@ -11,10 +11,11 @@ from typing import Literal, NotRequired, TypedDict
 
 import frappe
 from frappe import _
-from frappe.utils import cint
+from frappe.utils import cint, get_datetime
 
 from dinext_common.workflow_approval import engine, request_receipts
 from dinext_common.workflow_approval.scenarios import service
+from dinext_timesheets.timesheet_status import APPROVED_TIMESHEET_STATUSES
 
 POSITION = "User Timesheet Position"
 _NO_ELIGIBLE_APPROVERS = getattr(engine, "NoEligibleApproversError", None)
@@ -65,23 +66,26 @@ class TimesheetPositionOption(TypedDict):
 	action: str
 	next_state: str
 	comment_is_required: bool
-	mode: Literal["vote", "domain"]
-	task: str | None
+	mode: Literal["vote"]
+	task: str
 	workflow: str
 	process_id: str | None
 	transition_uuid: str | None
+	transition_semantic_hash: NotRequired[str]
 	round_id: NotRequired[str]
 	threshold: NotRequired[int]
+	confirm_return_to_editing: NotRequired[bool]
 
 
 class TimesheetPositionCommand(TypedDict):
 	name: str
-	mode: Literal["vote", "domain"]
-	task: str | None
+	mode: Literal["vote"]
+	task: str
 	next_state: str
 	workflow: str
 	process_id: str | None
 	transition_uuid: str | None
+	transition_semantic_hash: NotRequired[str]
 
 
 class TimesheetPositionTarget(TypedDict):
@@ -91,6 +95,7 @@ class TimesheetPositionTarget(TypedDict):
 	task_name: str | None
 	transition_uuid: str | None
 	next_state: str
+	transition_semantic_hash: NotRequired[str]
 
 
 class TimesheetPositionAction(TypedDict):
@@ -216,8 +221,6 @@ def _replay_legacy_parent_action(parent, action: str, request_id: str, targets=N
 		return None
 	if any(row.get("request_receipt_recorded") for row in rows):
 		raise engine.WorkflowApprovalConflictError(_("The Workflow request has expired. Refresh the document before acting."))
-	from frappe.utils import get_datetime
-
 	valid = []
 	for row in rows:
 		source = frappe.get_doc(POSITION, row.reference_name)
@@ -250,9 +253,7 @@ def _request_parameters(parent, action, comment, targets):
 	return [request_receipts.target(parent), action, engine.normalize_comment(comment, required=False), targets]
 
 
-def group_position_actions(
-	current: dict[str, str], options: dict[str, list[TimesheetPositionOption]],
-) -> list[TimesheetPositionAction]:
+def group_position_actions(options: dict[str, list[TimesheetPositionOption]]) -> list[TimesheetPositionAction]:
 	"""Keep each eligible position's identity and omit action names ambiguous on any position."""
 	ambiguous = {action for items in options.values()
 		for action, count in Counter(item["action"] for item in items).items() if count > 1}
@@ -265,7 +266,7 @@ def group_position_actions(
 			row = grouped.setdefault(action, {"action": action, "comment_is_required": False,
 				"confirm_return_to_editing": False, "positions": [], "targets": []})
 			row["comment_is_required"] |= bool(item.get("comment_is_required"))
-			row["confirm_return_to_editing"] |= current.get(name) == "Approved" and item["next_state"] == "Editing"
+			row["confirm_return_to_editing"] |= bool(item.get("confirm_return_to_editing"))
 			position: TimesheetPositionCommand = {
 				"name": name,
 				"mode": item["mode"],
@@ -275,15 +276,20 @@ def group_position_actions(
 				"process_id": item["process_id"],
 				"transition_uuid": item["transition_uuid"],
 			}
+			if semantic_hash := item.get("transition_semantic_hash"):
+				position["transition_semantic_hash"] = semantic_hash
 			row["positions"].append(position)
-			row["targets"].append({
+			target: TimesheetPositionTarget = {
 				"name": name,
 				"workflow": position["workflow"],
 				"process_id": position["process_id"],
 				"task_name": position["task"],
 				"transition_uuid": position["transition_uuid"],
 				"next_state": position["next_state"],
-			})
+			}
+			if semantic_hash:
+				target["transition_semantic_hash"] = semantic_hash
+			row["targets"].append(target)
 	return sorted(grouped.values(), key=lambda row: row["action"])
 
 
@@ -302,7 +308,8 @@ def validate_targets(expected: list[TimesheetPositionTarget], targets: object) -
 		raise engine.WorkflowApprovalConflictError(_("No unique active Workflow Task is available for this action"))
 	for row in expected:
 		candidate = by_name[row["name"]]
-		if any(field not in candidate or candidate[field] != row.get(field) for field in fields):
+		comparable = fields + tuple(field for field in ("next_state", "transition_semantic_hash") if field in row)
+		if any(field not in candidate or candidate[field] != row.get(field) for field in comparable):
 			raise engine.WorkflowApprovalConflictError(_("No unique active Workflow Task is available for this action"))
 
 
@@ -322,14 +329,16 @@ def _position_state(position, context: service.WorkflowContext) -> str:
 	return str((context["state"] if context["workflow"] else position.get("status")) or "")
 
 
-def _move_position(position, context: service.WorkflowContext, target: str, reason: str) -> bool:
+def _move_position(
+	position, context: service.WorkflowContext, target: str, reason: str, *, transition_uuid: str | None = None,
+) -> bool:
 	if _position_state(position, context) == target:
 		return False
 	field = context["state_field"]
 	if not field:
 		raise engine.WorkflowApprovalConflictError(_("The source document has no active Workflow"))
 	reached = engine.apply_domain_transition(
-		POSITION, position.name, target, reason=reason, actor=frappe.session.user,
+		POSITION, position.name, target, reason=reason, actor=frappe.session.user, transition_uuid=transition_uuid,
 	)
 	# The engine returns the document at the transition, before reconciling a new process.
 	if reached.get(field) != target:
@@ -374,7 +383,12 @@ def validate_position_vote(source, next_state: str) -> None:
 	"""Validate the saved timesheet for a new vote into the checked position status."""
 	if not source.user_timesheet:
 		return
-	if next_state == "Approved":
+	from dinext_timesheets.timesheet_settings import usable_position_rules
+
+	if any(
+		rule["position_status"] == next_state and rule["timesheet_status"] in APPROVED_TIMESHEET_STATUSES
+		for rule in usable_position_rules()
+	):
 		_validate_open_projects([source])
 	rule = _filling_check_rule()
 	if not rule or rule["position_status"] != next_state:
@@ -383,7 +397,9 @@ def validate_position_vote(source, next_state: str) -> None:
 	_validate_filling(parent, _locked_positions(parent.name, source))
 
 
-def recalculate_parent(parent, changed_position, old_status: str | None) -> None:
+def recalculate_parent(
+	parent, changed_position, old_status: str | None, *, position_entries: dict[str, set[str]] | None = None,
+) -> None:
 	"""Apply the winning Position Rules row to the locked aggregate."""
 	matching_position_rule, get_check_rule = _rollup_settings()
 	positions = _locked_positions(parent.name, changed_position)
@@ -405,13 +421,14 @@ def recalculate_parent(parent, changed_position, old_status: str | None) -> None
 		parent.save(ignore_permissions=True)
 		return
 	target = rule["position_status"]
+	position_entries = position_entries or {}
 	previous = getattr(frappe.flags, "in_timesheet_approval_cascade", False)
 	frappe.flags.in_timesheet_approval_cascade = True
 	try:
 		with atomic_timesheet_transition():
 			parent.save(ignore_permissions=True)
 			for position, context in zip(positions, contexts, strict=True):
-				if _position_state(position, context) == target:
+				if _position_state(position, context) == target or target in position_entries.get(position.name, ()):
 					continue
 				messages = frappe.local.message_log
 				message_count = len(messages or [])
@@ -425,43 +442,50 @@ def recalculate_parent(parent, changed_position, old_status: str | None) -> None
 		frappe.flags.in_timesheet_approval_cascade = previous
 
 
-def _position_action_items(doc, context: service.WorkflowContext | None = None) -> list[TimesheetPositionOption]:
-	from dinext_common.workflow_approval.scenarios.compat import document_scope
+def replay_legacy_position_transition(
+	name: str, action: str, *, transition_uuid: str, comment: object = None, request_id: str | None = None,
+	workflow: str | None = None, process_id: str | None = None, **_form_snapshot,
+) -> engine.VoteResult | None:
+	"""Allow retries of an already accepted request from the former position action."""
+	if not request_id:
+		return None
+	receipt = request_receipts.get(request_receipts.request_key("Timesheet Position", request_id))
+	if not receipt:
+		return None
+	source = frappe.get_doc(POSITION, name)
+	source.check_permission("read")
+	comment = engine.normalize_comment(comment, required=False)
+	parameters = [request_receipts.target(source), action, workflow, process_id, transition_uuid, comment]
+	return request_receipts.replay(receipt, parameters)
 
+
+def _position_action_items(
+	doc, context: service.WorkflowContext | None = None,
+) -> list[TimesheetPositionOption]:
 	context = context or service.get_context(doc)
-	if not context["workflow"]:
+	if not context["workflow"] or not context["process_id"]:
 		return []
 	identity = {"workflow": context["workflow"], "process_id": context["process_id"]}
 	filters = {"reference_doctype": POSITION, "reference_name": doc.name,
 		"approver": frappe.session.user, "status": "Working", "round_status": "Open",
-		"workflow": context["workflow"]}
-	if context["process_id"]:
-		filters["workflow_process"] = context["process_id"]
+		"workflow": context["workflow"], "workflow_process": context["process_id"],
+		"source_created_at": doc.creation}
 	names = frappe.get_all("Workflow Task", filters=filters, pluck="name", limit=2)
-	if len(names) > 1:
+	if len(names) != 1:
 		return []
-	if names:
-		task = frappe.get_doc("Workflow Task", names[0])
-		task.check_permission("read")
-		return [{"action": row.action, "next_state": row.next_state,
-			"comment_is_required": bool(row.comment_is_required), "mode": "vote", "task": task.name,
-			"transition_uuid": row.transition_uuid, "round_id": task.approval_round_id,
-			"threshold": cint(row.threshold), **identity}
-			for row in task.available_workflow_transitions if row.action and row.next_state and row.transition_uuid]
-	if context["process_id"]:
-		# A completed personal vote must keep waiting for the remaining quorum.
-		return []
-	from frappe.model.workflow import get_transitions
-
-	with document_scope(doc):
-		try:
-			transitions = get_transitions(doc)
-		except (frappe.ValidationError, frappe.PermissionError):
-			return []
-	return [{"action": row.action, "next_state": row.next_state,
-		"comment_is_required": bool(row.get("custom_comment_is_required")), "mode": "domain", "task": None,
-		"transition_uuid": row.get("custom_transition_uuid"), **identity}
-		for row in transitions if row.get("allow_self_approval") and row.action and row.next_state]
+	task = frappe.get_doc("Workflow Task", names[0])
+	task.check_permission("read")
+	eligible = engine.eligible_task_transition_uuids(task, source=doc)
+	return [{
+		"action": row.action, "next_state": row.next_state,
+		"comment_is_required": bool(row.comment_is_required), "mode": "vote", "task": task.name,
+		"transition_uuid": row.transition_uuid, "round_id": task.approval_round_id,
+			"transition_semantic_hash": row.transition_semantic_hash,
+		"threshold": cint(row.threshold), **identity,
+	} for row in task.available_workflow_transitions
+		if row.action and row.next_state and row.transition_uuid
+		and (eligible is None or row.transition_uuid in eligible)
+	]
 
 
 def _mark_checks(
@@ -474,11 +498,14 @@ def _mark_checks(
 	check_rule = get_check_rule()
 	for action in actions:
 		action["runs_timesheet_checks"] = bool(check_rule) and any(
-			position["mode"] == "vote" and position["next_state"] == check_rule["position_status"]
+			position["next_state"] == check_rule["position_status"]
 			for position in action["positions"]
 		)
-	remaining_actions = [action for action in actions if not action["runs_timesheet_checks"]]
-	if not check_rule or not remaining_actions or current_status == check_rule["timesheet_status"]:
+	can_reopen = current_status in APPROVED_TIMESHEET_STATUSES
+	can_trigger_check = check_rule and current_status != check_rule["timesheet_status"]
+	projected_actions = [action for action in actions if can_reopen
+		or (can_trigger_check and not action["runs_timesheet_checks"])]
+	if not projected_actions:
 		return
 
 	round_ids = {
@@ -500,19 +527,23 @@ def _mark_checks(
 		(name, option["action"], option["transition_uuid"])
 		for name, position_options in options.items()
 		for option in position_options
-		if option["mode"] == "domain"
-		or votes[option.get("round_id"), option["transition_uuid"]] + 1 >= option.get("threshold", 1)
+		if votes[option.get("round_id"), option["transition_uuid"]] + 1 >= option.get("threshold", 1)
 	}
-	for action in remaining_actions:
+	for action in projected_actions:
 		updates = {
 			position["name"]: position["next_state"]
 			for position in action["positions"]
 			if (position["name"], action["action"], position["transition_uuid"]) in reached
 		}
-		rule = matching_position_rule(Counter(updates.get(name, state) for name, state in current.items()))
-		action["runs_timesheet_checks"] = bool(
-			updates and rule and rule["timesheet_status"] == check_rule["timesheet_status"]
-		)
+		if not updates or not (rule := matching_position_rule(
+			Counter(updates.get(name, state) for name, state in current.items())
+		)):
+			continue
+		status = rule["timesheet_status"]
+		if check_rule and status == check_rule["timesheet_status"]:
+			action["runs_timesheet_checks"] = True
+		if can_reopen and status not in APPROVED_TIMESHEET_STATUSES:
+			action["confirm_return_to_editing"] = True
 
 
 def get_timesheet_position_actions(timesheet_name: str) -> TimesheetActionsResponse:
@@ -535,7 +566,7 @@ def get_timesheet_position_actions(timesheet_name: str) -> TimesheetActionsRespo
 		context = service.get_context(doc)
 		current[name] = _position_state(doc, context)
 		options[name] = _position_action_items(doc, context)
-	actions = group_position_actions(current, options)
+	actions = group_position_actions(options)
 	_mark_checks(actions, current, options, parent.ut_status)
 	return {"actions": actions}
 
@@ -606,25 +637,24 @@ def _defer_timesheet_rollup():
 
 
 def _apply_position_action(
-	position: TimesheetPositionCommand, action: str, comment: str, request_id: str | None,
-) -> engine.VoteResult | TimesheetDomainResult:
+	parent, position: TimesheetPositionCommand, action: str, comment: str, request_id: str | None,
+) -> engine.VoteResult:
+	if position["mode"] != "vote" or not position["task"]:
+		raise engine.WorkflowApprovalConflictError(_("No unique active Workflow Task is available for this action"))
 	source = frappe.get_doc(POSITION, position["name"], for_update=True)
 	source.check_permission("read")
 	live = service.get_context(source)
-	if live["workflow"] != position["workflow"] or live["process_id"] != position["process_id"]:
+	if (
+		source.user_timesheet != parent.name or live["workflow"] != position["workflow"]
+		or live["process_id"] != position["process_id"]
+	):
 		raise engine.WorkflowApprovalConflictError(_("The source workflow state has changed"))
-	if position["mode"] == "domain":
-		return {
-			"name": source.name,
-			"transitioned": _move_position(
-				source, live, position["next_state"], _("Timesheet action {0}").format(action)
-			),
-		}
 	if _producer()._task_no_longer_matches_source(position["task"]):
 		raise engine.WorkflowApprovalConflictError(_("The source workflow state has changed"))
 	return engine.cast_vote(
 		position["task"], action=action, transition_uuid=position["transition_uuid"],
 		comment=comment, completion_source="Bulk", request_id=request_id, receipt_managed=bool(request_id),
+		expected_transition_hash=position.get("transition_semantic_hash"),
 	)
 
 
@@ -641,6 +671,8 @@ def _apply_position_actions(
 	results: list[engine.VoteResult | TimesheetDomainResult] = []
 	failed: list[TimesheetPositionFailure] = []
 	last_transition = None
+	position_entries: dict[str, set[str]] = {}
+	get_entered_states = getattr(service, "cascade_entered_states", None)
 	try:
 		with atomic_timesheet_transition():
 			with _defer_timesheet_rollup():
@@ -649,7 +681,7 @@ def _apply_position_actions(
 					message_count = len(frappe.local.message_log or [])
 					try:
 						with atomic_timesheet_transition(_MISSING_APPROVER_ERRORS):
-							result = _apply_position_action(position, action, comment, position_request_id)
+							result = _apply_position_action(parent, position, action, comment, position_request_id)
 					except _MISSING_APPROVER_ERRORS as error:
 						if frappe.local.message_log:
 							del frappe.local.message_log[message_count:]
@@ -662,11 +694,16 @@ def _apply_position_actions(
 						results.append(result)
 						if result["transitioned"]:
 							last_transition = position["name"]
+							if get_entered_states:
+								position_entries[last_transition] = get_entered_states(POSITION, last_transition)
 					if report_progress:
 						publish_workflow_progress(request_id, attempt, total)
 			if last_transition:
 				parent.reload()
-				recalculate_parent(parent, frappe.get_doc(POSITION, last_transition, for_update=True), None)
+				recalculate_parent(
+					parent, frappe.get_doc(POSITION, last_transition, for_update=True), None,
+					position_entries=position_entries,
+				)
 	except _MandatoryCascadeError as error:
 		failed.append(error.failure)
 		frappe.flags.workflow_finalization_errors = []

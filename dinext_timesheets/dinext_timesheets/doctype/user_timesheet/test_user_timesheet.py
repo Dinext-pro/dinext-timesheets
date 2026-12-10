@@ -39,10 +39,6 @@ class TestUserTimesheet(FrappeTestCase):
 		self.assertIn("frm?.is_dirty?.()", workflow_source)
 		self.assertIn("dirty.utWorkflow", workflow_source)
 		self.assertIn("if (timesheetNeedsSave(frm))", workflow_source)
-		self.assertIn(
-			"gen !== frm._ut_wf_gen || timesheetNeedsSave(frm)",
-			workflow_source,
-		)
 		self.assertNotIn("add_custom_button(__(BTN_STOP)", submit_source)
 		self.assertIn("frm._ut_wf_button_labels", submit_source)
 		chrome_source = (ut / "form_chrome.js").read_text()
@@ -58,11 +54,11 @@ class TestUserTimesheet(FrappeTestCase):
 		)
 		self.assertIn("paintRebuildRounds", dashboard_source)
 		self.assertNotIn("get_form_approval_banner", dashboard_source)
-		self.assertIn("frappe.dinext.paintPendingApprovers", dashboard_source)
+		self.assertIn("frappe.dinext.paintPendingApprovers(frm, approvers)", dashboard_source)
 		self.assertIn("reference_name", dashboard_source)
 		self.assertIn("approver_tooltip", dashboard_source)
 		self.assertIn(
-			"frappe.dinext.getPendingApproverNames",
+			"frappe.dinext.getPendingApproverNames(",
 			dashboard_source,
 		)
 		self.assertNotIn("get_pending_approver_names", dashboard_source)
@@ -118,7 +114,8 @@ class TestUserTimesheet(FrappeTestCase):
 		):
 			self.assertNotIn(removed, names)
 		hooks = (app_path / "hooks.py").read_text()
-		self.assertIn("public/js/user_timesheet_position_form.js", hooks)
+		self.assertNotIn("public/js/user_timesheet_position_form.js", hooks)
+		self.assertNotIn("public/js/user_timesheet_position/form/route.js", hooks)
 		server_scripts = {
 			row["name"]
 			for row in json.loads((app_path / "fixtures" / "server_script.json").read_text())
@@ -474,15 +471,16 @@ class TestUserTimesheet(FrappeTestCase):
 		parent = SimpleNamespace(name="UT-1", check_permission=Mock())
 		action = {
 			"action": "Submit", "runs_timesheet_checks": True,
-			"positions": [{"name": "UTP-1", "mode": "domain", "next_state": "Pending Approval"}],
+			"positions": [{"name": "UTP-1", "mode": "vote", "task": "submit-task", "next_state": "Pending Approval"}],
 		}
 		with (
 			patch.object(frappe, "get_doc", return_value=parent),
 			patch.object(workflow_approval, "get_timesheet_position_actions", return_value={"actions": [action]}),
+			patch("dinext_timesheets.workflow_scenario_actions.is_active", return_value=False),
 			patch.object(workflow_approval, "_enabled", return_value=True),
 			patch.object(frappe, "get_all", return_value=["UTP-1"]),
 			patch.object(workflow_approval, "_validate_positions", side_effect=frappe.ValidationError),
-			patch("dinext_common.workflow_approval.engine.apply_domain_transition") as apply,
+			patch("dinext_common.workflow_approval.engine.cast_vote") as apply,
 			self.assertRaises(frappe.ValidationError),
 		):
 			workflow_approval.apply_timesheet_position_action("UT-1", "Submit")
@@ -493,14 +491,15 @@ class TestUserTimesheet(FrappeTestCase):
 
 		parent = SimpleNamespace(name="UT-1", check_permission=Mock(), reload=Mock())
 		positions = [
-			{"name": "UTP-1", "mode": "domain", "next_state": "Editing"},
-			{"name": "UTP-2", "mode": "vote", "task": "changed-task"},
-			{"name": "UTP-3", "mode": "vote", "task": "stale-task"},
+			{"name": "UTP-1", "mode": "vote", "task": "applied-task", "transition_uuid": "a"},
+			{"name": "UTP-2", "mode": "vote", "task": "changed-task", "transition_uuid": "b"},
+			{"name": "UTP-3", "mode": "vote", "task": "stale-task", "transition_uuid": "c"},
 		]
 		steps = Mock()
-		steps.vote.side_effect = WorkflowApprovalConflictError("The source workflow state has changed")
+		first_vote = {"task": "applied-task", "transitioned": True}
 
 		for track_progress in ("true", "false"):
+			steps.vote.side_effect = [first_vote, WorkflowApprovalConflictError("The source workflow state has changed")]
 			with (
 				self.subTest(track_progress=track_progress),
 				patch.object(frappe, "get_doc", return_value=parent),
@@ -508,10 +507,10 @@ class TestUserTimesheet(FrappeTestCase):
 				patch.object(workflow_approval, "get_timesheet_position_actions", return_value={
 					"actions": [{"action": "Stop", "runs_timesheet_checks": False, "positions": positions}],
 				}),
+				patch("dinext_timesheets.workflow_scenario_actions.is_active", return_value=False),
 				patch.object(workflow_approval, "_enabled", return_value=True),
-				patch.object(workflow_approval, "_task_no_longer_matches_source", side_effect=[False, True]),
+				patch.object(workflow_approval, "_task_no_longer_matches_source", side_effect=[False, False, True]),
 				patch.object(workflow_approval, "_recalculate_parent", steps.rollup),
-				patch("dinext_common.workflow_approval.engine.apply_domain_transition", steps.transition),
 				patch("dinext_common.workflow_approval.engine.cast_vote", steps.vote),
 				patch("dinext_common.workflow_approval.api.publish_workflow_progress", steps.progress),
 			):
@@ -522,7 +521,7 @@ class TestUserTimesheet(FrappeTestCase):
 
 				self.assertEqual(result["processed"], 3)
 				self.assertEqual(result["total"], 3)
-				self.assertEqual(result["results"], [{"name": "UTP-1", "transitioned": True}])
+				self.assertEqual(result["results"], [first_vote])
 				self.assertEqual(result["messages"], ["The source workflow state has changed"])
 				if track_progress == "true":
 					self.assertEqual(
@@ -531,7 +530,7 @@ class TestUserTimesheet(FrappeTestCase):
 					)
 					self.assertEqual(
 						[entry[0] for entry in steps.mock_calls],
-						["transition", "progress", "vote", "progress", "progress", "rollup"],
+						["vote", "progress", "vote", "progress", "progress", "rollup"],
 					)
 				else:
 					steps.progress.assert_not_called()
@@ -540,41 +539,40 @@ class TestUserTimesheet(FrappeTestCase):
 
 	def test_self_approval_does_not_replace_a_personal_workflow_task(self):
 		transitions = [
-			{"action": "Approve", "state": "Pending Approval", "next_state": "Approved",
-				"allowed": "Dinext_UTP_Appoval", "allow_self_approval": 1},
-			{"action": "Return after review", "state": "Pending Approval", "next_state": "Editing",
-				"allowed": "Review team", "allow_self_approval": 1},
-			{"action": "Withdraw", "state": "На согласовании", "next_state": "Редактирование",
-				"allowed": "Dinext_Worker", "allow_self_approval": 1},
+			frappe._dict(action="Approve", state="Waiting", next_state="Approved",
+				allowed="Review team", allow_self_approval=1, custom_transition_uuid="approval"),
+			frappe._dict(action="Return after review", state="Waiting", next_state="Editing",
+				allowed="Review team", allow_self_approval=1, custom_transition_uuid="review-return"),
+			frappe._dict(action="Withdraw", state="Waiting", next_state="Editing",
+				allowed="Custom worker", allow_self_approval=1, custom_transition_uuid="management"),
 		]
-		doc = SimpleNamespace(name="UTP-1")
+		doc = frappe._dict(name="UTP-1", doctype="User Timesheet Position", owner=frappe.session.user)
+		parent = frappe._dict(ut_status="Pending Approval")
 		with (
 			patch.object(frappe, "get_all", return_value=[]),
 			patch.object(frappe, "has_permission", return_value=True),
 			patch.object(workflow_approval, "_enabled", return_value=True),
+			patch("frappe.model.workflow.get_workflow_name", return_value="Customer Workflow"),
 			patch("frappe.model.workflow.get_transitions", return_value=transitions),
 		):
 			self.assertEqual(
-				[row["action"] for row in workflow_approval._position_action_items(doc)],
-				["Withdraw"],
+				[row["action"] for row in workflow_approval._position_action_items(doc, parent)],
+				[],
 			)
 
-	def test_direct_action_checks_worker_scope_in_selected_workflow(self):
+	def test_position_vote_does_not_allow_changing_the_parent(self):
 		from dinext_common.workflow_approval.scenarios import compat, service
-		from dinext_timesheets.dinext_timesheets.user_timesheet import permissions
 		from dinext_timesheets.workflow_scenario_positions import before_position_save
 
-		before = frappe._dict(doctype="User Timesheet Position", status="Pending Approval", user_timesheet="UT-1")
-		doc = frappe._dict(before, status="Editing", flags=frappe._dict(), get_doc_before_save=lambda: before)
-		workflow = frappe._dict(workflow_state_field="status", transitions=[frappe._dict(
-			state="Pending Approval", next_state="Editing", allowed="Dinext_Worker", allow_self_approval=1,
+		before = frappe._dict(doctype="User Timesheet Position", status="Waiting", user_timesheet="UT-1")
+		doc = frappe._dict(before, status="Editing", user_timesheet="UT-2", flags=frappe._dict(),
+			get_doc_before_save=lambda: before)
+		workflow = frappe._dict(name="UTP Scenario", workflow_state_field="status", transitions=[frappe._dict(
+			state="Waiting", next_state="Editing", custom_transition_uuid="withdraw",
 		)])
-		parent = frappe._dict(timesheet_from="worker@example.com", ts_valid_for="2026-11-22")
 		with (
 			patch.object(compat, "is_authorized_finalization", return_value=True),
 			patch.object(service, "workflow_context", return_value=("UTP Scenario", workflow, "status", "Editing")),
-			patch.object(frappe, "get_doc", return_value=parent),
-			patch.object(permissions, "has_worker_scope", return_value=False),
 		):
 			with self.assertRaises(frappe.PermissionError):
 				before_position_save(Mock(), doc)

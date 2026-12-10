@@ -1,13 +1,10 @@
+import { timesheetWorkflowControl } from "../support/timesheet_workflow.js";
+
 const method = "dinext_timesheets.tests.ui_test_helpers";
 const limitsMethod =
 	"**/api/method/project_workload_assignment.api.calculate_user_timesheet_limits";
 const DATE = "2026-09-03";
 const DAY = `day_${DATE}`;
-
-function workflowGroup(win) {
-	const label = encodeURIComponent(win.__("Workflow"));
-	return win.$(`.inner-group-button[data-label="${label}"]`);
-}
 
 function limitsOk() {
 	return { statusCode: 200, body: { message: [] } };
@@ -60,21 +57,13 @@ function openForm() {
 	cy.visit(`/app/user-timesheet/${encodeURIComponent(name)}`);
 	cy.get(".user-timesheet-table", { timeout: 120000 }).should("exist");
 	cy.window({ timeout: 120000 }).should((win) => {
-		expect(workflowGroup(win).length, "workflow group").to.eq(1);
+		expect(timesheetWorkflowControl(win, Cypress.env("submitAction")).length).to.eq(1);
 		expect(!!win.cur_frm.doc.__unsaved, "saved form").to.eq(false);
 	});
 }
 
 function clickSubmit() {
-	cy.window().then((win) => {
-		const action = Cypress.env("submitAction");
-		const label =
-			win.frappe.dinext?.workflowActionLabel?.(action) || win.__(action);
-		const encoded = encodeURIComponent(label);
-		const item = win.$(`.dropdown-item[data-label="${encoded}"]`);
-		expect(item.length, "submit action").to.eq(1);
-		item.trigger("click");
-	});
+	cy.then(() => cy.clickWorkflowAction(Cypress.env("submitAction")));
 }
 
 function expectDialog(text) {

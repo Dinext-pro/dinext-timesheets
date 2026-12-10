@@ -6,7 +6,7 @@ from pathlib import Path
 class TestUTPEditFixture(unittest.TestCase):
 	def test_position_fixture_uses_the_native_status_link(self):
 		app = Path(__file__).resolve().parents[1]
-		workflows = json.loads((app / "fixtures/workflow.json").read_text())
+		workflows = json.loads((app / "setup/defaults/workflow.json").read_text())
 		position_workflows = [
 			workflow for workflow in workflows if workflow["document_type"] == "User Timesheet Position"
 		]
@@ -21,7 +21,7 @@ class TestUTPEditFixture(unittest.TestCase):
 		self.assertEqual((fields["status"]["fieldtype"], fields["status"]["options"]), ("Link", "Workflow State"))
 
 	def test_return_transitions_share_the_edit_action(self):
-		path = Path(__file__).resolve().parents[1] / "fixtures/workflow.json"
+		path = Path(__file__).resolve().parents[1] / "setup/defaults/workflow.json"
 		workflows = {workflow["name"]: workflow for workflow in json.loads(path.read_text())}
 		self.assertEqual(
 			{

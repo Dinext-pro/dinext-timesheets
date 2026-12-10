@@ -1,13 +1,11 @@
+import { timesheetWorkflowActions, timesheetWorkflowControl } from "../support/timesheet_workflow.js";
+
 Cypress.removeAllListeners("uncaught:exception");
 
 const helper = "dinext_timesheets.tests.ui_test_helpers";
 const actionsMethod = "dinext_timesheets.workflow_approval.get_timesheet_position_actions";
 const applyMethod = "dinext_timesheets.workflow_approval.apply_timesheet_position_action";
 let fixture;
-
-function workflowGroup(win) {
-	return win.$(`.inner-group-button[data-label="${encodeURIComponent(win.__("Workflow"))}"]`);
-}
 
 function cleanTimesheet() {
 	cy.login();
@@ -26,7 +24,7 @@ function openTimesheet(positionCount = 1, partiallyRejected = 0) {
 		cy.openDesk(`/app/user-timesheet/${encodeURIComponent(fixture.name)}`);
 		cy.window().should((win) => {
 			expect(win.cur_frm?.doc?.name).to.eq(fixture.name);
-			expect(workflowGroup(win).length).to.eq(1);
+			expect(timesheetWorkflowControl(win, fixture.stop_action).length).to.eq(1);
 			expect(!!win.cur_frm?._ut_load_promise, "initial form load completed").to.eq(false);
 		});
 	});
@@ -36,7 +34,7 @@ context("User Timesheet workflow event refresh", () => {
 	after(cleanTimesheet);
 	beforeEach(() => openTimesheet());
 
-	it("restores the editing Workflow menu without a browser reload", () => {
+	it("restores the editing Workflow actions without a browser reload", () => {
 		let releaseDashboard;
 		let dashboardPending = false;
 		let holdNext = true;
@@ -57,11 +55,8 @@ context("User Timesheet workflow event refresh", () => {
 					await gate;
 				}
 			};
-			workflowGroup(win).find("button").first().click();
 		});
-		cy.window().then((win) => {
-			cy.get(".inner-group-button .dropdown-menu a").contains(win.__(fixture.stop_action)).click();
-		});
+		cy.then(() => cy.clickWorkflowAction(fixture.stop_action));
 		cy.wait("@applyAction").its("response.statusCode").should("eq", 200);
 		cy.wrap(null).should(() =>
 			expect(dashboardPending, "refresh reached dashboard").to.eq(true)
@@ -82,9 +77,9 @@ context("User Timesheet workflow event refresh", () => {
 		cy.window().should((win) => {
 			expect(win.__workflowPageMarker).to.eq("same-page");
 			expect(win.cur_frm.page.wrapper[0].inert, "form unlocked after refresh").to.eq(false);
-			const group = workflowGroup(win);
-			expect(group.length, "Workflow menu restored").to.eq(1);
-			for (const action of fixture.editing_actions) expect(group.text()).to.contain(win.__(action));
+			for (const action of fixture.editing_actions) {
+				expect(timesheetWorkflowControl(win, action).length, action).to.eq(1);
+			}
 		});
 		cy.get("@alert").should("not.have.been.called");
 		cy.get("@singlePositionProgress").should("not.have.been.called");
@@ -160,9 +155,8 @@ context("User Timesheet progress for two positions", () => {
 		}).as("applyPositions");
 		cy.window().then((win) => {
 			cy.spy(win.frappe, "show_progress").as("positionProgress");
-			workflowGroup(win).find("button").first().click();
-			cy.get(".inner-group-button .dropdown-menu a").contains(win.__(fixture.stop_action)).click();
 		});
+		cy.then(() => cy.clickWorkflowAction(fixture.stop_action));
 		cy.get(".modal:visible .progress").should("be.visible");
 		cy.contains(".modal:visible .modal-title", "Обработка:").should("be.visible");
 		cy.window().should((win) => {
@@ -194,13 +188,10 @@ context("User Timesheet progress for two positions", () => {
 		cy.get("#freeze, .modal-backdrop").should("not.exist");
 		cy.window().should((win) => {
 			expect(win.cur_frm.page.wrapper[0].inert).to.eq(false);
-			const group = workflowGroup(win);
-			for (const action of fixture.editing_actions) expect(group.text()).to.contain(win.__(action));
+			for (const action of fixture.editing_actions) {
+				expect(timesheetWorkflowControl(win, action).length, action).to.eq(1);
+			}
 		});
-		cy.window().then((win) => {
-			cy.wrap(workflowGroup(win).find("button").first()).click();
-		});
-		cy.get(".inner-group-button .dropdown-menu:visible").should("exist");
 	});
 
 	it("restores interaction when refreshing after a completed batch fails", () => {
@@ -209,10 +200,7 @@ context("User Timesheet progress for two positions", () => {
 			pathname: "/api/method/frappe.desk.form.load.getdoc",
 			query: { doctype: "User Timesheet", name: fixture.name },
 		}, { body: {} }).as("failedRefresh");
-		cy.window().then((win) => {
-			workflowGroup(win).find("button").first().click();
-			cy.get(".inner-group-button .dropdown-menu a").contains(win.__(fixture.stop_action)).click();
-		});
+		cy.then(() => cy.clickWorkflowAction(fixture.stop_action));
 		cy.wait("@failedRefresh");
 		cy.window().should((win) => {
 			expect(win.cur_frm.page.wrapper[0].inert).to.eq(false);
@@ -241,13 +229,12 @@ describe("Partially rejected User Timesheet", () => {
 			});
 		});
 		cy.intercept("POST", `**/api/method/${applyMethod}`).as("editPositions");
-		cy.window().then((win) => {
-			const group = workflowGroup(win);
-			group.find("button").first().click();
-			const entries = group.find(".dropdown-menu a");
-			expect(entries.toArray().map((entry) => entry.textContent.trim())).to.deep.eq([win.__("Edit")]);
-			cy.wrap(entries).click();
+		cy.window().should((win) => {
+			const actions = timesheetWorkflowActions(win);
+			expect(actions.toArray().map((entry) => entry.textContent.trim())).to.deep.eq([win.__("Edit")]);
+			expect(actions[0].tagName).to.eq("BUTTON");
 		});
+		cy.clickWorkflowAction("Edit");
 		cy.wait("@editPositions").its("response.statusCode").should("eq", 200);
 		cy.window().should((win) => {
 			expect(win.cur_frm.doc.ut_status).to.eq("Rework");

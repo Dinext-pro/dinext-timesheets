@@ -73,19 +73,20 @@ def _new_timesheet_context(worker, start):
 	return calendar, template, end
 
 
-def validate_timesheet_write(doc):
+def validate_timesheet_write(doc, *, workflow_result=False):
 	if doc.flags.ignore_permissions or doc.is_new():
 		return
 	before = doc.get_doc_before_save()
-	if any(
-		doc.get(field) != before.get(field)
-		for field in ("timesheet_from", "ut_status", "user_group")
-	) or any(
+	protected_fields = ["timesheet_from", "user_group"]
+	if not workflow_result:
+		protected_fields.extend(("ut_status", "ut_approval_date"))
+	if any(doc.get(field) != before.get(field) for field in protected_fields) or any(
 		(doc.get(field) and getdate(doc.get(field))) != (before.get(field) and getdate(before.get(field)))
 		for field in ("ts_valid_from", "ts_valid_for")
 	):
 		frappe.throw(_("Timesheet ownership, period and status are managed by the system"), frappe.PermissionError)
-	assert_can_edit_timesheet(before)
+	if not workflow_result:
+		assert_can_edit_timesheet(before)
 
 
 def prepare_timesheet_insert(doc):

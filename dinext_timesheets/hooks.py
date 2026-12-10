@@ -83,59 +83,7 @@ fixtures = [
             ["name", "in", ["Сокращенные рабочие дни РФ"]]
         ]
     },
-    {
-        "doctype": "Workflow",
-        "filters": [
-            ["document_type", "in", ["Application For Leave", "User Timesheet Position"]],
-            ["is_active", "=", 1]            
-        ]
-    },
-    {
-        "doctype": "Role",
-        "filters": [
-            ["name", "in", [
-                "Dinext_UTP_Appoval",
-                "Dinext_UT_Full_Access",
-                "Dinext_Projects_Director",
-                "Dinext_Projects_Admin",
-            ]],
-            ["disabled", "=", 0]
-        ]
-    },
-    {
-        "doctype": "Custom DocPerm",
-        "filters": [
-            ["parent", "in", [
-                "Timesheet Template",
-                "User Timesheet",
-                "User Timesheet Position",
-                "User Timesheet Position Details",
-                "Application For Leave",
-                "Type Of Leave",
-                "Working Hours Table",
-                "Doctype For Timesheet",
-                "User Projects",
-                "Worker",
-                "Working Hours On Date",
-                "Workflow Task",
-            ]]
-        ]
-    },    
-    {
-        "doctype": "DocType Permission",
-        "filters": [
-            ["ref_doctype", "in", 
-                [
-                    "Timesheet Template",
-                    "User Timesheet",
-                    "User Timesheet Position",
-                    "Application For Leave",
-                    "Worker",
-                ]
-            ],
-            ["docstatus", "!=", 2]            
-        ]
-    }
+
 ]
 
 required_apps = ["dinext_common", "dinext_projects", "dinext_projects_pl", "doctype_permission"]
@@ -179,10 +127,6 @@ doctype_js = {
 	"Issue": "public/js/timesheet_deadline_reminder.js",
 	"User Timesheet": [
 		"public/js/user_timesheet/entry.js",
-	],
-	"User Timesheet Position": [
-		"public/js/user_timesheet_position_form.js",
-		"public/js/user_timesheet_position/form/route.js",
 	],
 }
 doctype_list_js = {
@@ -237,24 +181,20 @@ doctype_list_js = {
 # Installation
 # ------------
 
-# before_install = "dinext_timesheets.install.before_install"
+before_install = "dinext_timesheets.install.before_install"
 after_install = "dinext_timesheets.install.after_install"
 before_migrate = [
     "dinext_timesheets.setup.application_for_leave.disable_superseded_server_scripts",
-    "dinext_timesheets.setup.utp_edit_action.guard_open_rounds",
     "dinext_timesheets.patches.v1_0.unify_utp_workflow_status.guard_parallel_migration",
     "dinext_timesheets.workflow_email.ensure_approval_email_templates",
 ]
 after_migrate = [
     "dinext_timesheets.install.after_migrate",
-    "dinext_timesheets.workflow_permissions.restore_workflow_task_base_read",
 ]
 after_sync = [
     "dinext_timesheets.setup.application_for_leave.disable_superseded_server_scripts",
     "dinext_timesheets.setup.deadlines.configure_deadline_metadata",
-    "dinext_timesheets.setup.workflow_deadlines.configure_utp_deadlines",
-    "dinext_timesheets.timesheet_settings.seed_default_rules",
-    "dinext_timesheets.patches.v1_0.grant_timesheet_approver_report_permission.execute",
+    "dinext_timesheets.install.seed_workflow_configuration_on_install",
 ]
 extend_bootinfo = ["dinext_timesheets.boot.extend_bootinfo"]
 
@@ -321,7 +261,10 @@ doc_events = {
 	},
 	"Workflow": {
 		"before_import": "dinext_timesheets.setup.utp_edit_action.prepare_workflow_import",
-		"validate": "dinext_timesheets.setup.utp_edit_action.validate_position_state_field",
+		"validate": [
+			"dinext_timesheets.setup.utp_edit_action.validate_position_state_field",
+			"dinext_timesheets.empty_timesheet_workflow.validate_workflow",
+		],
 	},
 	"User Timesheet": {
 		"before_insert": "dinext_timesheets.dinext_timesheets.user_timesheet.events.user_timesheet.before_insert",
@@ -339,6 +282,7 @@ doc_events = {
 			"dinext_timesheets.dinext_timesheets.user_timesheet.events.user_timesheet_position.on_update",
 			"dinext_timesheets.workflow_approval.on_utp_update",
 		],
+		"after_insert": "dinext_timesheets.empty_timesheet_workflow.on_position_inserted",
 		"on_trash": "dinext_timesheets.dinext_timesheets.user_timesheet.events.user_timesheet_position.on_trash",
 	},
 	"Comment": {
@@ -471,11 +415,31 @@ workflow_scenario_final_states = {"AFL Workflow": ["Approved"]}
 
 has_permission = {"Number Card": "dinext_timesheets.number_card_permissions.has_permission"}
 
+workflow_approval_candidate_sources = {
+    "Application For Leave": ["Project Team"],
+    "User Timesheet Position": [
+        "Project Team", "Timesheet Worker", "Timesheet Worker and Team Lead at Period Start",
+        "Timesheet Worker and Team Lead at Period End",
+    ],
+    "User Timesheet": ["Timesheet Participants"],
+}
+
 workflow_approval_domain_handlers = {
     "Application For Leave": {
+        "resolve_approvers": "dinext_timesheets.workflow_candidates.resolve_approvers",
         "validate_vote": "dinext_timesheets.application_for_leave.validate_workflow_vote",
     },
+    "User Timesheet": {
+        "validate_vote": "dinext_timesheets.empty_timesheet_workflow.validate_vote",
+        "resolve_approvers": "dinext_timesheets.workflow_candidates.resolve_approvers",
+        "filter_native_transitions": "dinext_timesheets.empty_timesheet_workflow.filter_native_transitions",
+    },
     "User Timesheet Position": {
+        "resolve_approvers": "dinext_timesheets.workflow_candidates.resolve_approvers",
+        "recheck_transition_candidates": "dinext_timesheets.workflow_candidates.recheck_position_candidates",
+        "filter_native_transitions": "dinext_timesheets.workflow_candidates.filter_native_position_transitions",
+        "filter_native_transitions_for_update": "dinext_timesheets.workflow_candidates.filter_native_position_transitions_for_update",
+        "apply_management_transition": "dinext_timesheets.workflow_scenario_actions.replay_legacy_position_transition",
         "vote_context": "dinext_timesheets.workflow_scenario_actions.atomic_timesheet_transition",
         "validate_vote": "dinext_timesheets.workflow_scenario_actions.validate_position_vote",
         "use_authorized_transition": "dinext_timesheets.workflow_scenario_actions.use_authorized_domain_transition",

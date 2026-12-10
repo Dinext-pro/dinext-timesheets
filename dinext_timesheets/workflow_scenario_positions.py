@@ -8,10 +8,6 @@ from frappe import _
 
 def before_position_save(original, doc, method=None):
 	from dinext_common.workflow_approval.scenarios import compat, service
-	from dinext_timesheets.dinext_timesheets.user_timesheet.permissions import (
-		has_worker_scope,
-		is_timesheet_management_state_change,
-	)
 
 	before = doc.get_doc_before_save()
 	if not before or doc.flags.ignore_permissions or not compat.is_authorized_finalization(doc):
@@ -19,17 +15,11 @@ def before_position_save(original, doc, method=None):
 	context = service.workflow_context(doc)
 	if not context:
 		return original(doc, method)
-	_workflow_name, workflow, field, _state = context
+	_workflow_name, _workflow, field, _state = context
 	if field == "workflow_state" or before.get(field) == doc.get(field):
 		return original(doc, method)
 	if any(doc.get(key) != before.get(key) for key in ("user_timesheet", "user", "user_group")):
 		frappe.throw(_("The position must belong to the timesheet worker"), frappe.PermissionError)
-	if is_timesheet_management_state_change(before, doc, field, workflow=workflow):
-		parent = frappe.get_doc("User Timesheet", doc.user_timesheet)
-		if not has_worker_scope(parent.timesheet_from, parent.ts_valid_for) or not frappe.has_permission(
-			before, "write", ignore_share_permissions=True
-		):
-			frappe.throw(_("Not permitted to edit this timesheet"), frappe.PermissionError)
 	# Keep the producer's position processing while substituting the selected field for its legacy gate.
 	previous = doc.flags.ignore_permissions
 	doc.flags.ignore_permissions = True

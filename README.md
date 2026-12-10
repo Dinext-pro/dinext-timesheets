@@ -137,6 +137,24 @@ The site update sequence (frontend build → `bench build` → `clear-cache`) is
 | User Projects | AFL child table: application projects |
 | Type Of Leave | Leave type |
 
+### Approval scope and workflow routes
+
+Configure position actions in **Workflow**. With parallel approval enabled, submit, return, approve and reject each record a vote on the assigned personal Workflow Task. The allowed role, condition, candidate source and document permissions determine who can vote. The supplied worker and team-lead source uses the team lead assigned at the end of the period.
+
+Once a position reaches its quorum, **Timesheet Settings → Position Sets Timesheet** applies the configured rule to the position states. A rule can require any or all positions to reach the configured state.
+
+Creating a timesheet for a worker requires Frappe **Create** permission for `User Timesheet`. The acting team lead needs an assignment effective at the end of that period.
+
+To narrow approvers to the project team, select **Registered Source → Project Team** on a transition. Common checks the allowed role and document read access. Timesheets checks project approval authority and participation dates.
+
+Empty timesheets use standard approval and return Workflows. Configure the role, quorum and comment requirement on their transitions. The supplied **Timesheet Participants** source includes the worker and the team lead at the start of the period. If the site already has a User Timesheet Workflow, the new templates are installed inactive. Review selection order and conditions before enabling them.
+
+With parallel approvals disabled, use the standard Frappe **Actions** menu for configured empty timesheets. The transition checks the configured candidates and Frappe write permission. The legacy command is available on sites where the empty-timesheet Workflow field has yet to be installed.
+
+The installation supplies editable Workflow and permission defaults. Subsequent upgrades preserve customer routes, grants and revocations.
+
+Update Dinext Common and Timesheets together before migrating the site. Common supplies the candidate fields and UUID-based transition execution used by the Timesheets templates.
+
 ### Workflow notifications and deadline control
 
 UTP and AFL inherit approval digests at `08:00, 17:00` and use separate correction mail in Rejected. UTP uses specialized Timesheet templates; AFL uses the general templates. Actual permissions and current creator flags are checked by Common before formation. The recipient's Workflow checkbox in Notification Settings controls ordinary and overdue emails.
@@ -173,7 +191,8 @@ Main configuration: `dinext_timesheets/hooks.py`:
 | Setting | Description |
 |---|---|
 | `app_*` | Application metadata: name, publisher, GPL-3 |
-| `fixtures` | Export/import Type Of Leave, Workflow metadata, Calendar View, extensions, scripts, Timesheet Template, roles and permissions |
+| `fixtures` | Export/import Type Of Leave, Calendar View, extensions, scripts, Timesheet Template and supporting Workflow records |
+| `setup/defaults` | Initial editable Workflow, role and permission templates |
 | `required_apps` | `dinext_common`, `dinext_projects`, `dinext_projects_pl`, `doctype_permission` |
 | `doctype_js` / `doctype_list_js` | UT form: `user_timesheet/entry.js`; UTP form/list: `user_timesheet_position_form.js`, `user_timesheet_position_list.js` |
 | `workflow_approval_*` | Domain hooks for locking, pending approvers, completed votes, digests and email context/access |

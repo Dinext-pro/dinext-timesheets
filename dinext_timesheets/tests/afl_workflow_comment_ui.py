@@ -51,8 +51,6 @@ def cleanup_workflow_comment_leave():
 @whitelist_for_tests(methods=["POST"])
 def seed_workflow_comment_leave():
 	"""Prepare an AFL with one pending reviewer and two completed required comments."""
-	import json
-
 	from dinext_common.tests.ui_test_helpers import (
 		PASSWORD as APPROVAL_PASSWORD,
 		_ensure_permission_condition,
@@ -61,6 +59,7 @@ def seed_workflow_comment_leave():
 		_ensure_user,
 		_manual_task,
 	)
+	from dinext_common.workflow_approval.engine import build_round_manifest, serialize_manifest
 	from dinext_common.workflow_approval.scenarios import service
 
 	cleanup_workflow_comment_leave()
@@ -99,6 +98,19 @@ def seed_workflow_comment_leave():
 	source.db_insert()
 	source.reload()
 	round_id = frappe.generate_hash(length=40)
+	manifest, _ = build_round_manifest([
+		{
+			"transition_uuid": "leave-reject", "action": "Reject", "next_state": "Rejected",
+			"allowed": LEAVE_ROLE, "policy": "All", "comment_is_required": True,
+			"eligible_approvers": [user for user, _, _ in authored],
+		},
+		{
+			"transition_uuid": "leave-approve", "action": "Approve", "next_state": "Approved",
+			"allowed": LEAVE_ROLE, "policy": "Any", "eligible_approvers": [LEAVE_PENDING],
+		},
+	])
+	serialized = serialize_manifest(manifest)
+
 	def make_task(user, status, comment=None):
 		name = _manual_task(
 			doctype=doctype, name=source.name, workflow=workflow.name, state=state, approver=user,
@@ -110,9 +122,7 @@ def seed_workflow_comment_leave():
 			"source_created_at": source.creation,
 			"vote_comment": comment,
 			"transition_uuid": "leave-reject" if comment else None,
-			"round_manifest": json.dumps({"transitions": [
-				{"transition_uuid": "leave-reject", "comment_is_required": True},
-			]}),
+			"round_manifest": serialized,
 		}, update_modified=False)
 		return frappe.get_doc("Workflow Task", name).as_dict()
 

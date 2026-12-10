@@ -1,3 +1,5 @@
+import { timesheetWorkflowControl } from "./timesheet_workflow.js";
+
 Cypress.Commands.add("login", (email = "Administrator", password) => {
 	const isAdministrator = email === "Administrator";
 	const sid = isAdministrator && !password ? Cypress.env("sid") : null;
@@ -78,16 +80,18 @@ Cypress.Commands.add("openDesk", (path) => {
 	cy.window().its("frappe.session.user").should("not.eq", "Guest");
 });
 
-Cypress.Commands.add("clickWorkflowAction", (action) => {
-	return cy.window().then((win) => {
-		const menu = win.cur_frm.page.get_inner_group_button(win.__("Workflow"));
-		const label = Cypress._.escapeRegExp(win.__(action));
-		cy.wrap(menu).find("button").click();
-		return cy
-			.wrap(menu)
-			.find(".dropdown-menu")
-			.contains("a", new RegExp(`^\\s*${label}\\s*$`, "u"))
-			.click();
+Cypress.Commands.add("clickWorkflowAction", (action, screenshot) => {
+	return cy.window().should((win) => {
+		expect(timesheetWorkflowControl(win, action).length, action).to.eq(1);
+	}).then((win) => {
+		const control = timesheetWorkflowControl(win, action);
+		const toggle = control.closest(".inner-group-button").children("button[data-toggle=dropdown]");
+		if (toggle.length && toggle.attr("aria-expanded") !== "true") {
+			cy.wrap(toggle).click({ scrollBehavior: false });
+		}
+		cy.wrap(control).should("be.visible");
+		if (screenshot) cy.screenshot(screenshot, { capture: "viewport" });
+		return cy.wrap(timesheetWorkflowControl(win, action)).click({ scrollBehavior: false });
 	});
 });
 

@@ -50,6 +50,9 @@ class TestEmptyTimesheetApproval(FrappeTestCase):
 			"wuser": self.worker, "wuser_group": group.name, "wtimesheet_template": self.template.name,
 			"wholiday_list": self.calendar.name, "wvalid_from": "2026-11-01",
 		})
+		from dinext_timesheets.tests.empty_timesheet_ui import ensure_fixture_workflows
+
+		self.workflows = ensure_fixture_workflows(self.marker, self.worker)
 		self.sheet = self.make_timesheet()
 
 	def tearDown(self):
@@ -156,6 +159,7 @@ class TestEmptyTimesheetApproval(FrappeTestCase):
 	def test_return_after_calendar_change(self):
 		self.add_holiday()
 		self.apply(self.worker)
+		self.assert_status("Approved")
 		frappe.set_user("Administrator")
 		self.calendar.remove(self.calendar.holidays[-1])
 		self.calendar.save(ignore_permissions=True)
@@ -210,12 +214,73 @@ class TestEmptyTimesheetApproval(FrappeTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			user_timesheet_position.before_insert(late_position)
 
+	def test_partial_quorum_is_kept_in_history_when_the_first_position_is_added(self):
+		from dinext_common.workflow_approval.scenarios import service
+
+		from dinext_timesheets.empty_timesheet_workflow import on_position_inserted
+
+		self.add_holiday()
+		context = service.get_context(self.sheet)
+		workflow = frappe.get_doc("Workflow", context["workflow"])
+		original_policy = workflow.transitions[0].custom_parallel_approval_policy
+
+		def restore_policy():
+			workflow.reload()
+			workflow.transitions[0].custom_parallel_approval_policy = original_policy
+			workflow.save(ignore_permissions=True)
+
+		self.addCleanup(restore_policy)
+		workflow.transitions[0].custom_parallel_approval_policy = "All"
+		workflow.save(ignore_permissions=True)
+
+		outcome = self.apply(self.worker)["results"][0]
+		self.assertFalse(outcome["transitioned"])
+		self.assert_status("Draft")
+		task = frappe.get_doc("Workflow Task", outcome["task"])
+		self.assertEqual(task.status, "Completed")
+
+		position = frappe.get_doc({
+			"doctype": "User Timesheet Position", "name": self.marker + "-first",
+			"user_timesheet": self.sheet.name, "user": self.worker,
+		})
+		frappe.set_user("Administrator")
+		position.db_insert()
+		on_position_inserted(position)
+		task.reload()
+		self.assertEqual((task.status, task.round_status), ("Completed", "Cancelled"))
+		self.assertFalse(service.active_process(self.sheet))
+		self.assert_status("Draft")
+		with self.assertRaises(frappe.ValidationError):
+			self.apply(self.worker)
+
+	def test_migrates_existing_approval_into_the_return_scenario_without_redating(self):
+		from dinext_common.workflow_approval.scenarios import service
+
+		from dinext_timesheets.patches.v1_0 import migrate_legacy_empty_timesheet_contexts
+
+		frappe.db.set_value("User Timesheet", self.sheet.name, {
+			"ut_status": "Approved", "ut_approval_date": DAY,
+		})
+		with (
+			patch.dict(frappe.flags, in_migrate=True),
+			patch.object(migrate_legacy_empty_timesheet_contexts, "_legacy_names", return_value=[self.sheet.name]),
+		):
+			migrate_legacy_empty_timesheet_contexts.execute()
+		self.assert_status("Approved")
+		self.assertEqual(getdate(self.sheet.ut_approval_date), getdate(DAY))
+		self.assertEqual(service.get_context(self.sheet)["workflow"], self.workflows[1])
+		self.assertEqual(self.actions(self.worker), [RETURN])
+
 	def test_handler_failure_rolls_back_status_and_the_request_can_be_retried(self):
+		from dinext_common.workflow_approval.engine import WorkflowDomainRollbackError
+
 		self.add_holiday()
 		request_id = self.marker + "-retry"
 		with patch.object(journal, "call_whitelisted_function", side_effect=RuntimeError("posting failed")):
-			with self.assertRaisesRegex(RuntimeError, "posting failed"):
+			with self.assertRaises(WorkflowDomainRollbackError) as failed:
 				self.apply(self.worker, request_id=request_id)
+			self.assertIsInstance(failed.exception.__cause__, RuntimeError)
+			self.assertEqual(str(failed.exception.__cause__), "posting failed")
 		self.assert_status("Draft")
 		self.assertFalse(self.sheet.ut_approval_date)
 		self.apply(self.worker, request_id=request_id)

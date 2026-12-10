@@ -38,7 +38,7 @@ class TestWorkflowComments(FrappeTestCase):
 		}, fields=["comment_type", "comment_email", "comment_by", "content"])
 
 	def test_one_workflow_event_creates_one_parent_entry(self):
-		for enabled in (True, False):
+		for enabled in (1, 0):
 			with self.subTest(parallel_engine=enabled), patch.dict(
 				frappe.conf, {"enable_parallel_workflow_approval": enabled}
 			):

@@ -10,7 +10,6 @@ const PENDING_APPROVERS =
 	"dinext_common.workflow_approval.api.get_pending_approvers";
 const REBUILD_ROUNDS =
 	"dinext_timesheets.workflow_approval.get_timesheet_rebuild_rounds";
-const APPROVALS_CSS = "/assets/dinext_timesheets/css/timesheet_approvals.css";
 const APPROVER_TITLE_COLUMNS = ["project_label", "document_label", "project_role"];
 
 export async function showTimesheetDashboard(frm) {
@@ -32,18 +31,29 @@ export async function showTimesheetDashboard(frm) {
 	applyJournalEntryConnections(frm);
 	if (frm.is_new() || !requested.name) return;
 
-	frappe.require(APPROVALS_CSS);
-	await Promise.all([loadPendingApprovers(frm, requested), comments]);
+	const [approvers, deadlineState, rebuildRounds] = await Promise.all([
+		frappe.dinext.workflowRequest(PENDING_APPROVERS, {
+			doctype: requested.doctype,
+			name: requested.name,
+		}).catch(() => []),
+		frappe.dinext.workflowRequest("dinext_timesheets.deadlines.get_deadline_state", {
+			name: requested.name,
+		}).catch(() => null),
+		frappe.dinext.workflowRequest(REBUILD_ROUNDS, { timesheet_name: requested.name }).catch(() => []),
+		comments,
+	]);
 	if (!isCurrentRequest(frm, requested)) return;
 
-	const deadlineState = await frappe.dinext
-		.workflowRequest("dinext_timesheets.deadlines.get_deadline_state", {
-			name: requested.name,
-		})
-		.catch(() => null);
-	if (!isCurrentRequest(frm, requested)) return;
+	applyPositionApproverTitles(frm, approvers);
+	if (frm.doc.ut_status === "Pending Approval") {
+		frappe.dinext.paintPendingApprovers(frm, approvers);
+	}
 	paintDeadline(frm, deadlineState);
-	await showRebuildRounds(frm, requested);
+	const positions = new Set((rebuildRounds || []).map((round) => round.reference_name));
+	frappe.dinext?.paintRebuildRounds?.(frm.dashboard, rebuildRounds || [], {
+		...rebuildOptions(frm),
+		message: __("Approval needs rebuilding for {0} positions", [positions.size]),
+	});
 }
 
 function isCurrentRequest(frm, requested) {
@@ -79,19 +89,6 @@ function rebuildOptions(frm) {
 	};
 }
 
-async function showRebuildRounds(frm, requested) {
-	if (!isCurrentRequest(frm, requested)) return;
-	const rounds = await frappe.dinext
-		.workflowRequest(REBUILD_ROUNDS, { timesheet_name: requested.name })
-		.catch(() => []);
-	if (!isCurrentRequest(frm, requested)) return;
-	const positions = new Set((rounds || []).map((round) => round.reference_name));
-	frappe.dinext?.paintRebuildRounds?.(frm.dashboard, rounds || [], {
-		...rebuildOptions(frm),
-		message: __("Approval needs rebuilding for {0} positions", [positions.size]),
-	});
-}
-
 function applyPositionApproverTitles(frm, rows) {
 	const byPosition = new Map();
 	for (const row of rows || []) {
@@ -116,19 +113,6 @@ function applyPositionApproverTitles(frm, rows) {
 		columns: APPROVER_TITLE_COLUMNS,
 		force: true,
 	});
-}
-
-async function loadPendingApprovers(frm, requested) {
-	const rows = await frappe.dinext
-		.workflowRequest(PENDING_APPROVERS, {
-			doctype: requested.doctype,
-			name: requested.name,
-		})
-		.catch(() => []);
-	if (!isCurrentRequest(frm, requested)) return;
-
-	applyPositionApproverTitles(frm, rows || []);
-	frappe.dinext.paintPendingApprovers(frm, rows || []);
 }
 
 /** Show DocType Connections only when Согласован + can_read(Journal Entry). */

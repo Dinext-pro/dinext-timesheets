@@ -4,39 +4,35 @@ from __future__ import annotations
 
 import frappe
 from frappe import _
-from frappe.utils import cint, getdate
+from frappe.utils import getdate
 
-from dinext_timesheets.timesheet_status import (
-	PARENT_DRAFT,
-	PARENT_REWORK,
-	POSITION_APPROVED,
-	POSITION_EDITING,
-	POSITION_PENDING,
-	POSITION_REJECTED,
-	UTP_STATUS_FROM_RUSSIAN,
-)
+from dinext_timesheets.timesheet_status import PARENT_DRAFT, PARENT_REWORK
 
 
-def worker_group(worker: str) -> str | None:
-	return frappe.db.get_value("Worker", {"wuser": worker}, "wuser_group")
+def worker_group(worker: str, *, for_update: bool = False) -> str | None:
+	return frappe.db.get_value("Worker", {"wuser": worker}, "wuser_group", for_update=for_update)
+
+
+def worker_team_lead(worker: str, authority_date, *, for_update: bool = False) -> str | None:
+	if not worker or not authority_date:
+		return None
+	group = worker_group(worker, for_update=for_update)
+	if not group:
+		return None
+	return frappe.db.get_value(
+		"Teamleads Table",
+		{"parent": group, "parenttype": "User Group", "date": ("<=", getdate(authority_date))},
+		"teamlead",
+		order_by="date desc, idx desc",
+		for_update=for_update,
+	)
 
 
 def has_worker_scope(worker: str, period_end, actor: str | None = None) -> bool:
 	actor = actor or frappe.session.user
 	if not worker or not period_end or not actor:
 		return False
-	if actor == worker:
-		return True
-	group = worker_group(worker)
-	if not group:
-		return False
-	lead = frappe.db.get_value(
-		"Teamleads Table",
-		{"parent": group, "parenttype": "User Group", "date": ("<=", getdate(period_end))},
-		"teamlead",
-		order_by="date desc, idx desc",
-	)
-	return lead == actor
+	return actor == worker or worker_team_lead(worker, period_end) == actor
 
 
 def assert_can_create_for_worker(worker: str, period_end, actor: str | None = None) -> None:
@@ -58,49 +54,6 @@ def can_edit_timesheet(doc) -> bool:
 def assert_can_edit_timesheet(doc) -> None:
 	if not can_edit_timesheet(doc):
 		frappe.throw(_("Not permitted to edit this timesheet"), frappe.PermissionError)
-
-
-def is_timesheet_management_transition(transition) -> bool:
-	"""Identify configured submission and return-to-editing transitions."""
-	if transition.get("allowed") != "Dinext_Worker" or not cint(transition.get("allow_self_approval")):
-		return False
-	state = transition.get("state")
-	next_state = transition.get("next_state")
-	states = (
-		UTP_STATUS_FROM_RUSSIAN.get(state, state),
-		UTP_STATUS_FROM_RUSSIAN.get(next_state, next_state),
-	)
-	return states in {
-		(POSITION_EDITING, POSITION_PENDING),
-		(POSITION_PENDING, POSITION_EDITING),
-		(POSITION_REJECTED, POSITION_EDITING),
-		(POSITION_APPROVED, POSITION_EDITING),
-	}
-
-
-def timesheet_management_transitions(position, *, workflow=None) -> list:
-	from frappe.model.workflow import get_workflow, get_workflow_name
-
-	if workflow is None:
-		if not get_workflow_name(position.doctype):
-			return []
-		workflow = get_workflow(position.doctype)
-	state = position.get(workflow.workflow_state_field)
-	return [
-		row for row in workflow.transitions
-		if row.state == state and is_timesheet_management_transition(row)
-	]
-
-
-def is_timesheet_management_state_change(before, doc, state_field, *, workflow=None) -> bool:
-	from dinext_common.workflow_approval.scenarios.compat import transition_execution
-
-	execution = transition_execution(doc)
-	return any(
-		row.next_state == doc.get(state_field)
-		and (execution is None or row.get("custom_transition_uuid") == execution.uuid)
-		for row in timesheet_management_transitions(before, workflow=workflow)
-	)
 
 
 def assert_can_query_tasks_for_owner(ts_owner: str, start=None, end=None) -> None:

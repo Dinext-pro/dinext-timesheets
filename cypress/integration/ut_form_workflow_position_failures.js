@@ -1,3 +1,5 @@
+import { timesheetWorkflowControl } from "../support/timesheet_workflow.js";
+
 Cypress.removeAllListeners("uncaught:exception");
 
 const helpers = "dinext_timesheets.tests.ui_test_helpers";
@@ -18,10 +20,7 @@ function openTimesheet(blockOne) {
 		cy.window().should((win) => {
 			expect(win.cur_frm?.doc?.name).to.eq(fixture.name);
 			expect(Boolean(win.cur_frm?._ut_load_promise)).to.eq(false);
-			const group = win.$(
-				`.inner-group-button[data-label="${encodeURIComponent(win.__("Workflow"))}"]`
-			);
-			expect(group.text()).to.include(fixture.action);
+			expect(timesheetWorkflowControl(win, fixture.action).length).to.eq(1);
 		});
 	});
 }
@@ -30,11 +29,7 @@ function applyAction() {
 	cy.intercept("POST", `**/api/method/${applyMethod}`).as("applyPositions");
 	cy.window().then((win) => {
 		cy.spy(win.frappe, "show_progress").as("positionProgress");
-		const group = `.inner-group-button[data-label="${encodeURIComponent(
-			win.__("Workflow")
-		)}"]`;
-		cy.get(`${group} button`).first().click();
-		cy.contains(`${group} .dropdown-menu a`, fixture.action).click();
+		cy.clickWorkflowAction(fixture.action);
 	});
 }
 

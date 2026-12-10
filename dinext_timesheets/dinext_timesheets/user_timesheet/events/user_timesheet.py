@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import frappe
+from frappe import _
+
 from dinext_timesheets.deadlines import prepare_dispatch_date
-from dinext_timesheets.empty_timesheet_workflow import guard_status_write
+from dinext_timesheets.empty_timesheet_workflow import guard_status_write, selected_workflow
 
 from ..api import prepare_timesheet_insert, validate_timesheet_write
 from .hours import calculate_ut_hours
@@ -16,13 +19,22 @@ def before_insert(doc, method=None):
 
 
 def before_save(doc, method=None):
-	guard_status_write(doc)
-	validate_timesheet_write(doc)
+	workflow_result = guard_status_write(doc)
+	validate_timesheet_write(doc, workflow_result=workflow_result)
 	prepare_dispatch_date(doc)
 	set_ut_user_group(doc)
 	calculate_ut_hours(doc)
 
 
 def on_update(doc, method=None):
-	# Demodev SS "After Save" → Document.on_update
-	maybe_create_or_cancel_journal_entries(doc, method)
+	from dinext_common.workflow_approval.engine import WorkflowDomainRollbackError
+	from dinext_common.workflow_approval.scenarios.compat import is_authorized_finalization
+
+	try:
+		maybe_create_or_cancel_journal_entries(doc, method)
+	except (frappe.QueryDeadlockError, frappe.QueryTimeoutError, WorkflowDomainRollbackError):
+		raise
+	except Exception as exc:
+		if not is_authorized_finalization(doc) or not selected_workflow(doc):
+			raise
+		raise WorkflowDomainRollbackError(_("The timesheet accounting update failed. Retry the Workflow action.")) from exc

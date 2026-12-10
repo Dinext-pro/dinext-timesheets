@@ -1,3 +1,5 @@
+import { timesheetWorkflowControl } from "../support/timesheet_workflow.js";
+
 const fixture = () => Cypress.env("workflowScenarioTimesheet");
 const parentActions = "dinext_timesheets.workflow_approval.get_timesheet_position_actions";
 const parentApply = "dinext_timesheets.workflow_approval.apply_timesheet_position_action";
@@ -21,12 +23,10 @@ context("mixed Workflow scenarios in Timesheets", () => {
 
 	it("shows one diagram per Workflow and identifies the position on each task", () => {
 		const data = fixture();
-		const group = ".page-container:visible .inner-group-button[data-label='Workflow']";
 		const dialog = ".dinext-workflow-diagram-dialog:visible";
 		cy.login(data.actor, data.password);
 		cy.openDesk(`/app/user-timesheet/${encodeURIComponent(data.parent)}`);
-		cy.get(`${group} > button`).should("be.visible").click();
-		cy.contains(`${group} .dropdown-item`, "Help").should("be.visible").click();
+		cy.clickWorkflowAction("Help");
 		cy.get(dialog).should("be.visible");
 		cy.get(`${dialog} .dinext-diagram-route option`).should("have.length", 2);
 		cy.get(`${dialog} .dinext-diagram-node[data-state='Pending Approval']`).click();
@@ -39,13 +39,11 @@ context("mixed Workflow scenarios in Timesheets", () => {
 
 	it("shows details only for the Timesheet route the reader can monitor", () => {
 		const data = fixture();
-		const group = ".page-container:visible .inner-group-button[data-label='Workflow']";
 		const dialog = ".dinext-workflow-diagram-dialog:visible";
 		cy.login(data.diagram_monitor, data.password);
 		cy.openDesk(`/app/user-timesheet/${encodeURIComponent(data.parent)}`);
 		cy.intercept("GET", `**${diagramApi}.get_workflow_diagram*`).as("timesheetDiagram");
-		cy.get(`${group} > button`).should("be.visible").click();
-		cy.contains(`${group} .dropdown-item`, "Help").should("be.visible").click();
+		cy.clickWorkflowAction("Help");
 		cy.wait("@timesheetDiagram").then(({ response }) => {
 			const routes = response.body.message.routes;
 			expect(routes.map(route => route.can_monitor)).to.deep.equal([true, false]);
@@ -73,16 +71,13 @@ context("mixed Workflow scenarios in Timesheets", () => {
 			expect(win.cur_frm.ut?.table).to.exist;
 			expect(win.cur_frm.ts_positions.map(row => row.name)).to.have.members(data.positions);
 		});
-		cy.contains(".form-message.blue", data.other_name).should("be.visible");
-		cy.get(".dinext-pending-approvers").should("not.exist");
+		cy.contains(".dinext-pending-approvers", data.other_name).should("be.visible");
 		cy.call(parentActions, { timesheet_name: data.parent }).then(response => {
 			const selected = response.body.message.actions.find(row => row.action === data.action);
 			expect(selected.comment_is_required).to.equal(true);
 			expect(selected.targets).to.have.length(2);
 		});
-		const group = ".page-container:visible .inner-group-button[data-label='Workflow']";
-		cy.get(`${group} > button`).should("be.visible").click();
-		cy.contains(`${group} .dropdown-item`, data.action).should("be.visible").click();
+		cy.clickWorkflowAction(data.action);
 		cy.get(".modal:visible .btn-primary").should("be.disabled");
 		cy.get(".modal:visible textarea[data-fieldname='comment']").type("Cypress mixed Timesheet decision").blur();
 		cy.intercept("POST", `**/api/method/${parentApply}`,
@@ -112,8 +107,8 @@ context("mixed Workflow scenarios in Timesheets", () => {
 			expect(win.frappe.cur_progress == null).to.equal(true);
 		});
 		cy.get(".modal:visible, .modal-backdrop, #freeze").should("not.exist");
-		cy.contains(".form-message.blue", data.other_name).should("be.visible");
-		cy.contains(`${group} .dropdown-item`, data.action).should("not.exist");
+		cy.get(".dinext-pending-approvers").should("not.exist");
+		cy.window().should((win) => expect(timesheetWorkflowControl(win, data.action).length).to.eq(0));
 		cy.window().should(win => {
 			for (const [index, name] of data.positions.entries())
 				expect(win.cur_frm.ts_positions.find(row => row.name === name)?.status)
@@ -190,18 +185,16 @@ context("mixed Workflow scenarios in Timesheets", () => {
 		const data = fixture();
 		cy.login(data.actor, data.password);
 		cy.openDesk(`/app/user-timesheet/${encodeURIComponent(data.parent)}`);
-		cy.contains(".form-message.blue", data.other_name).should("be.visible");
+		cy.contains(".dinext-pending-approvers", data.other_name).should("be.visible");
 		cy.get(".dinext-utp-action-select, .actions-btn-group").should("exist");
 		cy.reload();
-		cy.contains(".form-message.blue", data.other_name).should("be.visible");
-		cy.get(".dinext-pending-approvers").should("not.exist");
+		cy.contains(".dinext-pending-approvers", data.other_name).should("be.visible");
 		cy.noPermissionDialog();
 	});
 
 	it("checks filling on the first vote before quorum and honors clearing Timesheet Check", () => {
 		const data = fixture();
 		const parentRoute = `/app/user-timesheet/${encodeURIComponent(data.parent)}`;
-		const group = ".page-container:visible .inner-group-button[data-label='Workflow']";
 		const comment = "Review the synthetic timesheet rule";
 		const configureCheck = (status, approver = data.actor) => {
 			cy.login();
@@ -217,8 +210,7 @@ context("mixed Workflow scenarios in Timesheets", () => {
 			});
 		};
 		const chooseReject = (requiresComment = false) => {
-			cy.get(`${group} > button`).should("be.visible").click();
-			cy.contains(`${group} .dropdown-item`, data.action).should("be.visible").click();
+			cy.clickWorkflowAction(data.action);
 			if (requiresComment) {
 				cy.get(".modal:visible textarea[data-fieldname='comment']").type(comment).blur();
 				cy.get(".modal:visible .btn-primary").should("not.be.disabled").click();
@@ -264,7 +256,6 @@ context("mixed Workflow scenarios in Timesheets", () => {
 context("Timesheet positions grouped by Workflow round", () => {
 	const dialog = ".dinext-workflow-diagram-dialog:visible";
 	const table = `${dialog} .dinext-diagram-table-compact`;
-	const group = ".page-container:visible .inner-group-button[data-label='Workflow']";
 	const rounds = `${table} tbody.dinext-diagram-round-group`;
 	const current = `${rounds}[data-round='0']`;
 	const past = `${rounds}[data-round='1']`;
@@ -292,8 +283,7 @@ context("Timesheet positions grouped by Workflow round", () => {
 		cy.login(data.diagram_monitor, data.password);
 		cy.openDesk(`/app/user-timesheet/${encodeURIComponent(data.parent)}`);
 		cy.intercept("GET", `**${diagramApi}.get_workflow_diagram*`).as("timesheetHistoryRoutes");
-		cy.get(`${group} > button`).should("be.visible").click();
-		cy.contains(`${group} .dropdown-item`, "Help").should("be.visible").click();
+		cy.clickWorkflowAction("Help");
 		cy.wait("@timesheetHistoryRoutes").then(({ response }) => {
 			const routes = response.body.message.routes;
 			expect(routes.filter(route => route.can_monitor)).to.have.length(1);

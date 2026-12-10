@@ -37,7 +37,7 @@ def configuration():
                        ('dinext_projects', 'fixtures/custom_docperm.json', 'Custom DocPerm'),
                        ('dinext_timesheets', 'fixtures/server_script.json', 'Server Script'),
                        ('dinext_timesheets', 'fixtures/client_script.json', 'Client Script'),
-                       ('dinext_timesheets', 'fixtures/custom_docperm.json', 'Custom DocPerm')),
+                       ('dinext_timesheets', 'setup/defaults/custom_docperm.json', 'Custom DocPerm')),
      'notification_files': (('dinext_projects',
                              'dinext_projects/notification/требуется_согласование',
                              'Требуется согласование'),
@@ -60,13 +60,9 @@ def _preflight():
 
 
 def _migrate_settings():
-    from dinext_timesheets.patches.v1_0.configure_parallel_workflows_v2 import execute
     from dinext_timesheets.patches.v1_0.unify_utp_workflow_status import migrate
-    from dinext_timesheets.workflow_permissions import restore_workflow_task_base_read
 
-    restore_workflow_task_base_read(during_cutover=True)
     migrate()
-    execute()
 
 
 def _smoke():

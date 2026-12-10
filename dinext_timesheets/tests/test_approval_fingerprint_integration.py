@@ -15,7 +15,7 @@ class TestPositionApprovalReuse(FrappeTestCase):
 		frappe.db.savepoint(self.savepoint)
 		self.addCleanup(self._cleanup)
 		self.previous_flag = frappe.conf.get("enable_parallel_workflow_approval")
-		frappe.conf.enable_parallel_workflow_approval = False
+		frappe.conf.enable_parallel_workflow_approval = 0
 		self.flags = patch.dict(frappe.flags, {"in_timesheet_approval_cascade": True, "mute_emails": True})
 		self.flags.start()
 		self.addCleanup(self.flags.stop)

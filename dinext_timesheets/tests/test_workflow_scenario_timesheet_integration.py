@@ -220,6 +220,28 @@ class TestWorkflowScenarioTimesheetIntegration(unittest.TestCase):
 		self.assertEqual(service.get_context(source)["state_field"], "status")
 		self.assertEqual(self.parent.reload().ut_status, "Rejected")
 
+	def test_all_position_rule_waits_for_both_position_quorums(self):
+		self._set_rules(("Rejected", "Rejected", "All", 0, 0))
+		first, second = self.positions
+		frappe.set_user(self.reviewer)
+		available = self.timesheet_actions.get_timesheet_position_actions(self.parent.name)
+		[chosen] = [row for row in available["actions"] if row["action"] == self.action]
+		self.assertTrue(all(target["task_name"] for target in chosen["targets"]))
+
+		result = self.timesheet_actions.apply_timesheet_position_action(
+			self.parent.name, self.action, comment="Synthetic first pass",
+			request_id=self.marker, targets=chosen["targets"],
+		)
+
+		self.assertEqual([row["transitioned"] for row in result["results"]], [False, True])
+		self.assertEqual((first.reload().status, second.reload().status), ("Pending Approval", "Rejected"))
+		self.assertEqual(self.parent.reload().ut_status, "Pending Approval")
+		frappe.set_user(self.other)
+		task_name = self._task_for(first, self.other)
+		self.assertTrue(api.vote(task_name, transition_uuid=self.marker + "-A")["transitioned"])
+		self.assertEqual((first.reload().status, second.reload().status), ("Rejected", "Rejected"))
+		self.assertEqual(self.parent.reload().ut_status, "Rejected")
+
 	def _set_rules(self, *rows):
 		settings = frappe.get_single("Timesheet Settings")
 		settings.set("position_rules", [

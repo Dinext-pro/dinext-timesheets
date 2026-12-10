@@ -4,9 +4,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint
 
-from dinext_timesheets.dinext_timesheets.user_timesheet.permissions import (
-	is_timesheet_management_transition,
-)
+from dinext_timesheets.patches.v1_0.seed_timesheet_management_rules import legacy_operation
 
 FIELDNAME = "custom_timesheet_management_action"
 FIELD = f"Workflow Transition-{FIELDNAME}"
@@ -27,7 +25,7 @@ def execute():
 	mismatches = []
 	for row in transitions:
 		was_direct = bool(cint(row.get(FIELDNAME)))
-		is_direct = row.parent in timesheet_workflows and is_timesheet_management_transition(row)
+		is_direct = row.parent in timesheet_workflows and bool(legacy_operation(row))
 		if was_direct != is_direct:
 			mismatches.append(f"{row.parent} / {row.name}: {row.state} → {row.action} → {row.next_state}")
 	if mismatches:

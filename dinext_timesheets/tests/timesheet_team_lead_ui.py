@@ -6,13 +6,21 @@ from textwrap import indent
 
 import frappe
 from dinext_common.tests.ui_test_helpers import _ensure_read_perm, _ensure_role
+from doctype_permission.doctype_permission.utils import get_doctype_permission_map
+from frappe.model.workflow import get_workflow
+from frappe.sessions import clear_sessions
+from frappe.tests.ui_test_helpers import whitelist_for_tests
+from frappe.utils import cint
+from frappe.utils.password import update_password
+
 from dinext_timesheets.tests.settings_fixture import (
-	discard_snapshot_after_commit, read_snapshot, restore_timesheet_settings_rows, save_snapshot,
+	discard_snapshot,
+	discard_snapshot_after_commit,
+	read_snapshot,
+	restore_timesheet_settings_rows,
+	save_snapshot,
 )
 from dinext_timesheets.timesheet_status import DEFAULT_POSITION_RULES
-from frappe.model.workflow import get_workflow
-from frappe.tests.ui_test_helpers import whitelist_for_tests
-from frappe.utils.password import update_password
 
 PREFIX = "Cypress UT Team Lead"
 DESK_ROLE = PREFIX + " Desk"
@@ -52,7 +60,7 @@ def _restore_fixture_settings():
 	discard_snapshot_after_commit(FIXTURE_SETTINGS)
 
 
-def _scope_fixture_settings(workflow, project, transitions):
+def _scope_fixture_settings(workflow, project, transitions, *, persist_snapshot):
 	# Keep the site's approval quorum and isolate the synthetic project's voters.
 	scripts = frappe.get_all(
 		"Server Script",
@@ -62,7 +70,7 @@ def _scope_fixture_settings(workflow, project, transitions):
 		]), "disabled": 0},
 		fields=["name", "api_method", "script"],
 	)
-	if getattr(frappe.local, "request", None):
+	if persist_snapshot:
 		settings = frappe.get_single("Timesheet Settings")
 		save_snapshot(FIXTURE_SETTINGS, {
 			"workflow": workflow.name,
@@ -102,10 +110,32 @@ def _remove_position(position):
 	frappe.delete_doc("User Timesheet Position", position, ignore_permissions=True, force=True)
 
 
+def _grant_fixture_timesheet_access():
+	permission_map = get_doctype_permission_map()
+	for doctype, worker_field in (("User Timesheet", "timesheet_from"), ("User Timesheet Position", "user")):
+		frappe.get_doc({
+			"doctype": "Custom DocPerm", "parent": doctype, "parenttype": "DocType",
+			"parentfield": "permissions", "role": DESK_ROLE, "permlevel": 0,
+			"read": 1, "write": 1, "create": 1,
+		}).insert(ignore_permissions=True)
+		if names := permission_map.get(doctype):
+			parent = names[0]
+			condition = f"`tab{doctype}`.`{worker_field}` = {frappe.db.escape(WORKER)}"
+			_insert(
+				"DocType Permission Condition", f"{PREFIX} {doctype} Permission",
+				parent=parent, parenttype="DocType Permission", parentfield="conditions",
+				role=DESK_ROLE, perm_level="Custom Query",
+				script=f"conditions = {condition!r} if user == {LEAD!r} else 'false'",
+				idx=frappe.db.count("DocType Permission Condition", {"parent": parent}) + 1,
+			)
+
+
 @whitelist_for_tests
 def cleanup():
 	if not frappe.has_permission("Workflow", "write"):
 		raise frappe.PermissionError
+	for email in (WORKER, LEAD, FORMER, APPROVER):
+		clear_sessions(email, force=True)
 	_restore_fixture_settings()
 	names = frappe.get_all("User Timesheet", filters={"timesheet_from": WORKER}, pluck="name")
 	for name in names:
@@ -133,19 +163,62 @@ def cleanup():
 	for email in (WORKER, LEAD, FORMER, APPROVER):
 		if frappe.db.exists("User", email):
 			frappe.delete_doc("User", email, ignore_permissions=True, force=True)
-	frappe.db.delete("Custom DocPerm", {"parent": "Kanban Board", "role": DESK_ROLE})
+	for doctype in ("DocPerm", "Custom DocPerm", "DocType Permission Condition"):
+		for permission in frappe.get_all(doctype, filters={"role": DESK_ROLE}, pluck="name"):
+			frappe.db.delete(doctype, {"name": permission})
 	if frappe.db.exists("Role", DESK_ROLE):
 		frappe.delete_doc("Role", DESK_ROLE, ignore_permissions=True, force=True)
 	frappe.clear_cache(doctype="Kanban Board")
+	frappe.clear_cache(doctype="User Timesheet")
+	frappe.clear_cache(doctype="User Timesheet Position")
+	frappe.clear_cache(doctype="Workflow")
 	return True
 
 
 @whitelist_for_tests
-def seed():
+def seed(with_timesheet_access=False):
 	cleanup()
+	return _seed(with_timesheet_access, persist_snapshot=bool(getattr(frappe.local, "request", None)))
+
+
+def cli_seed():
+	from dinext_common.workflow_approval.lifecycle import is_engine_enabled
+
+	from dinext_timesheets.tests.workflow_scenario_timesheet_ui import _guard
+
+	_guard()
+	if not is_engine_enabled():
+		frappe.throw("The delegated Timesheet fixture requires Common Workflow on this site")
+	cleanup()
+	# Finish any interrupted run before replacing its recovery snapshot.
+	frappe.db.commit()
+	try:
+		return _seed(True, persist_snapshot=True)
+	except Exception:
+		frappe.db.rollback()
+		discard_snapshot(FIXTURE_SETTINGS)
+		raise
+
+
+def cli_cleanup():
+	from dinext_timesheets.tests.workflow_scenario_timesheet_ui import _guard
+
+	_guard()
+	return cleanup()
+
+
+def _seed(with_timesheet_access, *, persist_snapshot):
 	_ensure_role(DESK_ROLE)
 	_ensure_read_perm("Kanban Board", DESK_ROLE)
+	if cint(with_timesheet_access):
+		_grant_fixture_timesheet_access()
+		layer = "Custom DocPerm" if frappe.db.exists("Custom DocPerm", {"parent": "Workflow"}) else "DocPerm"
+		_insert(layer, f"{PREFIX} Workflow Read", parent="Workflow", parenttype="DocType",
+			parentfield="permissions", role=DESK_ROLE, permlevel=0, read=1)
 	frappe.clear_cache(doctype="Kanban Board")
+	frappe.clear_cache(doctype="User Timesheet")
+	frappe.clear_cache(doctype="User Timesheet Position")
+	frappe.clear_cache(doctype="Workflow")
 	workflow = get_workflow("User Timesheet Position")
 	transitions = {(row.state, row.next_state): row for row in workflow.transitions}
 	basic_role = transitions["Editing", "Pending Approval"].allowed
@@ -188,7 +261,7 @@ def seed():
 	project_role = PREFIX + " Project Role"
 	_scope_fixture_settings(workflow, project, [
 		transitions["Pending Approval", "Rejected"], transitions["Pending Approval", "Approved"],
-	])
+	], persist_snapshot=persist_snapshot)
 	_insert("Project", project, project_name=project, status="Open", is_active="Yes",
 		expected_start_date=START, expected_end_date=END)
 	_insert("Project Role", project_role)
@@ -209,7 +282,7 @@ def seed():
 	return {
 		"worker": WORKER, "lead": LEAD, "former": FORMER, "approver": APPROVER,
 		"password": password, "start": START, "end": END, "project": project, "role": project_role,
-		"tasks": tasks, "actions": {
+		"tasks": tasks, "workflow": workflow.name, "actions": {
 			"submit": transitions["Editing", "Pending Approval"].action,
 			"withdraw": transitions["Pending Approval", "Editing"].action,
 			"reject": transitions["Pending Approval", "Rejected"].action,

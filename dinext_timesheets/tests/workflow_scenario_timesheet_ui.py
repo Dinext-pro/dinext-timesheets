@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import frappe
+from frappe.sessions import clear_sessions
 from frappe.tests.ui_test_helpers import whitelist_for_tests
 from frappe.utils.password import update_password
 
@@ -27,8 +28,12 @@ def _guard():
 
 @whitelist_for_tests(methods=["POST"])
 def cleanup():
+	return _cleanup(CACHE)
+
+
+def _cleanup(cache):
 	_guard()
-	data = read_snapshot(CACHE)
+	data = read_snapshot(cache)
 	if not data:
 		return {"cleaned": True}
 	from dinext_common.tests.ui_test_helpers import _delete_tasks_for
@@ -38,6 +43,14 @@ def cleanup():
 	frappe.flags.mute_emails = True
 	try:
 		names = data["positions"]
+		if data.get("synthetic_rules"):
+			for action in frappe.get_all("Workflow Action", filters={
+				"reference_doctype": POSITION, "reference_name": ("in", names),
+			}, pluck="name"):
+				frappe.delete_doc("Workflow Action", action, force=True, ignore_permissions=True)
+			rule_doctype = frappe.get_meta("Timesheet Settings").get_field("position_rules").options
+			frappe.db.delete(rule_doctype, {"name": ("in", data["synthetic_rules"])})
+			frappe.db.delete("Workflow Request Receipt", {"initiator": ("in", data["users"])})
 		_delete_tasks_for(POSITION, names)
 		_delete_tasks_for("User Timesheet", [data["parent"]])
 		for name in names:
@@ -54,8 +67,15 @@ def cleanup():
 			if frappe.db.exists("Workflow", name):
 				frappe.delete_doc("Workflow", name, force=True, ignore_permissions=True)
 		for name, condition in data["previous_conditions"].items():
-			if frappe.db.exists("Workflow", name):
-				frappe.db.set_value("Workflow", name, "custom_activation_condition", condition, update_modified=False)
+			if not frappe.db.exists("Workflow", name):
+				continue
+			if data.get("synthetic_rules"):
+				current = frappe.db.get_value("Workflow", name, "custom_activation_condition")
+				excluded = f"not (doc.custom_data or '').startswith('{data['parent']}') and ({condition or 'True'})"
+				if current != excluded:
+					continue
+			frappe.db.set_value("Workflow", name, "custom_activation_condition", condition, update_modified=False)
+			frappe.clear_document_cache("Workflow", name)
 		restore_timesheet_settings_rows(
 			position_rules=data["previous_rules"], visible_list_statuses=data.get("previous_visible_rules"),
 		)
@@ -64,17 +84,19 @@ def cleanup():
 				frappe.delete_doc(doctype, name, force=True, ignore_permissions=True)
 		for user in data["users"]:
 			if frappe.db.exists("User", user):
+				clear_sessions(user=user, force=True)
 				frappe.delete_doc("User", user, force=True, ignore_permissions=True)
 		for role in data["roles"]:
-			frappe.db.delete("Custom DocPerm", {"role": role})
+			for doctype in ("DocPerm", "Custom DocPerm"):
+				frappe.db.delete(doctype, {"role": role})
 			if frappe.db.exists("Role", role):
 				frappe.delete_doc("Role", role, force=True, ignore_permissions=True)
 		for action in data["actions"]:
 			if frappe.db.exists("Workflow Action Master", action):
 				frappe.delete_doc("Workflow Action Master", action, force=True, ignore_permissions=True)
 		frappe.db.commit()
-		discard_snapshot(CACHE)
-		for doctype in READ_DOCTYPES:
+		discard_snapshot(cache)
+		for doctype in (*READ_DOCTYPES, "Workflow Task", "Project", "Project Role", "Task"):
 			frappe.clear_cache(doctype=doctype)
 		return {"cleaned": True}
 	finally:

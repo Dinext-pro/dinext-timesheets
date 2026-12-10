@@ -8,7 +8,6 @@ import { refreshLimits } from "./limits.js";
 import { clearSubmitButtons } from "./submit.js";
 import { resetTimesheetRuntime } from "./state.js";
 import { applyToolbarChrome } from "./toolbar.js";
-import { showTimesheetDashboard } from "./dashboard.js";
 import { applyNewTimesheetDefaults } from "./new_doc.js";
 import { applyTimesheetSidebarHide } from "./sidebar.js";
 import { scheduleCascadeLayout } from "./column-layout.js";
@@ -94,6 +93,5 @@ export async function setupFormChrome(frm) {
 	setupCopyButtons(frm);
 	applyReprocessJournalEntriesButton(frm);
 	await processUTWorkflow(frm);
-	await showTimesheetDashboard(frm);
 	scheduleCascadeLayout(frm);
 }

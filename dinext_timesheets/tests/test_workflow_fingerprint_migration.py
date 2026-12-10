@@ -13,7 +13,7 @@ class TestWorkflowFingerprintMigration(FrappeTestCase):
 	def setUp(self):
 		super().setUp()
 		self.previous = frappe.conf.get("enable_parallel_workflow_approval")
-		frappe.conf.enable_parallel_workflow_approval = False
+		frappe.conf.enable_parallel_workflow_approval = 0
 		self.addCleanup(lambda: setattr(frappe.conf, "enable_parallel_workflow_approval", self.previous))
 		self.workflow = frappe.get_doc(
 			{
@@ -93,7 +93,7 @@ class TestWorkflowFingerprintMigration(FrappeTestCase):
 		from frappe.modules.import_file import import_doc
 
 		fixtures = json.loads(
-			Path(frappe.get_app_path("dinext_timesheets", "fixtures", "workflow.json")).read_text()
+			Path(frappe.get_app_path("dinext_timesheets", "setup", "defaults", "workflow.json")).read_text()
 		)
 		fixture = next(doc for doc in fixtures if doc["document_type"] == "User Timesheet Position")
 		fixture["name"] = fixture["workflow_name"] = "_Test packaged snapshot " + frappe.generate_hash(

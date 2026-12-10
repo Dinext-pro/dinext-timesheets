@@ -8,12 +8,7 @@ from frappe import _
 from dinext_timesheets.empty_timesheet_workflow import has_positions
 from dinext_timesheets.timesheet_status import APPROVED_TIMESHEET_STATUSES, POSITION_EDITING
 
-from ..permissions import (
-	assert_can_edit_timesheet,
-	has_worker_scope,
-	is_timesheet_management_state_change,
-	worker_group,
-)
+from ..permissions import assert_can_edit_timesheet, worker_group
 from ..status import has_legacy_position_status
 from .hours import calculate_utp_all_hours
 from .limits_notify import notify_task_limit_exceeded
@@ -24,6 +19,10 @@ from .workflow_tasks import sync_status_from_workflow_state
 
 
 def before_insert(doc, method=None):
+	from dinext_common.workflow_approval.engine import _lock_domain_dependencies
+
+	if doc.user_timesheet:
+		_lock_domain_dependencies("User Timesheet", doc.user_timesheet)
 	parent = frappe.get_doc("User Timesheet", doc.user_timesheet, for_update=True)
 	if parent.ut_status in APPROVED_TIMESHEET_STATUSES and not has_positions(parent.name, for_update=True):
 		frappe.throw(_("Return the empty timesheet to editing before adding positions"))
@@ -60,12 +59,6 @@ def _before_save(doc, method=None):
 			if doc.status != before.status:
 				frappe.throw(_("Change the position status through its Workflow"), frappe.PermissionError)
 			assert_can_edit_timesheet(frappe.get_doc("User Timesheet", doc.user_timesheet))
-		elif is_timesheet_management_state_change(before, doc, state_field):
-			parent = frappe.get_doc("User Timesheet", doc.user_timesheet)
-			if not has_worker_scope(parent.timesheet_from, parent.ts_valid_for) or not frappe.has_permission(
-				before, "write", ignore_share_permissions=True
-			):
-				frappe.throw(_("Not permitted to edit this timesheet"), frappe.PermissionError)
 	sync_status_from_workflow_state(doc)
 	set_utp_user_group(doc)
 	apply_utilization_hours(doc)

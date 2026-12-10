@@ -14,6 +14,7 @@ ARCHIVE = "Timesheet Workflow Management Rule"
 WORKFLOW = "Customer Position Workflow"
 WORKER = "worker@example.com"
 ORIGINAL_CONDITION = "doc.duration <= 8"
+PATCH_CREATED = "2026-12-10 12:00:00"
 
 
 def transition(name, uuid, **fields):
@@ -106,7 +107,7 @@ class TestTimesheetManagementVoteMigration(TestCase):
 		self.assertEqual(dict(other), dict(transition("row-2", "same-action")))
 		self.assertEqual(archive, rule("selected"))
 		write.assert_called_once_with("Workflow Transition", "row-1", provider, update_modified=False)
-		prepare.assert_called_once_with({WORKFLOW: ("utp_status", {"Entry"})})
+		prepare.assert_not_called()
 		report.assert_not_called()
 
 	def test_preserves_the_existing_candidate_intersection(self):
@@ -225,6 +226,7 @@ class TestTimesheetManagementVoteMigration(TestCase):
 		def reconcile(source, **_):
 			self.assertEqual(scoped, {source.name})
 			self.assertTrue(flags.suppress_workflow_mail)
+			return ["task"]
 
 		with (
 			patch.object(frappe, "flags", flags),
@@ -236,11 +238,140 @@ class TestTimesheetManagementVoteMigration(TestCase):
 			patch.object(service, "is_ready", return_value=True),
 			patch.object(service, "workflow_context", side_effect=lambda source: contexts[source.name]),
 			patch.object(engine, "reconcile_source", side_effect=reconcile) as prepare,
+			patch.object(migration, "_refresh_withdrawn_options") as refresh,
 		):
-			migration._prepare_votes({WORKFLOW: ("utp_status", {"Entry"})})
+			migration._prepare_votes({WORKFLOW: ("utp_status", {"Entry": {"uuid"}})}, PATCH_CREATED)
 		prepare.assert_called_once_with(sources["matching"], apply_automatic=False, preserve_stored_state=True)
+		refresh.assert_called_once_with(sources["matching"], None, "Entry", {"uuid"}, "task", PATCH_CREATED)
 		self.assertEqual(scan.call_args_list[0].kwargs["filters"]["utp_status"], ("in", ["Entry"]))
 		self.assertFalse(flags.suppress_workflow_mail)
+
+	def test_after_migrate_reconciles_an_already_applied_patch_once(self):
+		from frappe.modules import patch_handler
+
+		from dinext_timesheets import hooks
+
+		marker = f"{migration.__name__}.reconcile_after_migrate"
+		applied = {migration.__name__}
+		provider = {
+			"custom_approver_source": "Registered Source",
+			"custom_approver_provider": "Timesheet Worker and Team Lead at Period Start",
+		}
+		rows = [
+			transition("migrated", "migrated", **provider),
+			transition("unarchived", "unarchived", state="Custom State", **provider),
+			transition("unchanged", "unchanged", state="Unchanged State"),
+			transition("ambiguous-a", "ambiguous", state="Ambiguous State", **provider),
+			transition("ambiguous-b", "ambiguous", state="Ambiguous State", **provider),
+			transition("held", "held", state="Held State", condition="False", **provider),
+			transition("other-scope", "other-scope", state="Other Scope", **provider),
+		]
+		archive = [rule(uuid) for uuid in ("migrated", "unchanged", "ambiguous", "held")]
+		archive.append(rule("other-scope", authority_date="Period End"))
+		workflow = frappe._dict(name=WORKFLOW, document_type=POSITION, transitions=rows, workflow_state_field="utp_status")
+		flags = frappe._dict(in_migrate=True, in_patch=False)
+		order = Mock()
+
+		def prepare_tasks(affected, cutoff):
+			self.assertEqual(affected, {WORKFLOW: ("utp_status", {"Entry": {"migrated"}})})
+			self.assertEqual(cutoff, PATCH_CREATED)
+			self.assertTrue(flags.in_migrate)
+			self.assertFalse(flags.in_patch)
+			self.assertNotIn(marker, applied)
+
+		order.prepare.side_effect = prepare_tasks
+		order.complete.side_effect = applied.add
+		with (
+			patch.object(frappe, "flags", flags),
+			patch.object(frappe, "db", Mock(exists=Mock(return_value=True), get_value=Mock(return_value=PATCH_CREATED))) as db,
+			patch.object(frappe, "get_doc", return_value=workflow),
+			patch.object(frappe, "clear_cache", order.clear_cache),
+			patch.object(migration, "archived_rules", return_value=archive),
+			patch.object(migration, "_prepare_votes", order.prepare),
+			patch.object(lifecycle, "is_engine_enabled", return_value=True),
+			patch.object(patch_handler, "executed", side_effect=lambda name: name if name in applied else None),
+			patch.object(patch_handler, "update_patch_log", order.complete),
+		):
+			migration.reconcile_after_migrate()
+			migration.reconcile_after_migrate()
+
+		self.assertIn(marker, hooks.after_migrate)
+		self.assertEqual(order.mock_calls, [
+			call.clear_cache(doctype="User Timesheet"),
+			call.clear_cache(doctype=POSITION),
+			call.prepare({WORKFLOW: ("utp_status", {"Entry": {"migrated"}})}, PATCH_CREATED),
+			call.complete(marker),
+		])
+		db.get_value.assert_called_once_with("Patch Log", migration.__name__, "creation")
+		db.set_value.assert_not_called()
+		db.commit.assert_not_called()
+
+	def test_after_migrate_leaves_patch_incomplete_when_disabled_or_in_patch_mode(self):
+		from frappe.modules import patch_handler
+
+		for flag_values, setting in (
+			({"in_migrate": True, "in_patch": True}, 1),
+			({"in_migrate": True}, 0),
+		):
+			with self.subTest(flags=flag_values, setting=setting):
+				with (
+					patch.object(frappe, "flags", frappe._dict(flag_values)),
+					patch.object(frappe, "conf", frappe._dict(enable_parallel_workflow_approval=setting)),
+					patch.object(frappe, "clear_cache") as clear_cache,
+					patch.object(migration, "archived_rules") as load_archive,
+					patch.object(migration, "_prepare_votes") as prepare,
+					patch.object(patch_handler, "executed", side_effect=lambda name: name == migration.__name__) as executed,
+					patch.object(patch_handler, "update_patch_log") as complete,
+				):
+					migration.reconcile_after_migrate()
+				clear_cache.assert_not_called()
+				load_archive.assert_not_called()
+				prepare.assert_not_called()
+				executed.assert_not_called()
+				complete.assert_not_called()
+
+	def test_refreshes_only_stale_archived_options_without_a_recorded_vote(self):
+		workflow = frappe._dict(name=WORKFLOW)
+		source = frappe._dict(doctype=POSITION, name="position")
+		active = frappe._dict(approval_round_id="round", round_status="Open", workflow=WORKFLOW, workflow_state="Entry")
+		kept = [
+			dict(transition_uuid=uuid, transition_semantic_hash=f"hash-{uuid}", eligible_approvers=["lead@example.com"])
+			for uuid in ("migrated", "voted", "no-longer-eligible", "other")
+		]
+		live = [
+			{**row, "eligible_approvers": [*row["eligible_approvers"], WORKER]}
+			if row["transition_uuid"] != "no-longer-eligible" else row
+			for row in kept
+		]
+		withdrawn = frappe._dict(
+			name="withdrawn", approver=WORKER, notification_delivery_snapshot='{"configuration_withdrawn": true}',
+		)
+		unrelated = frappe._dict(name="unrelated", approver="other@example.com", cancellation_reason="Document changed")
+		uuids = {"migrated", "voted", "no-longer-eligible"}
+		options = [frappe._dict(parent=withdrawn.name, transition_uuid=uuid) for uuid in uuids]
+		classification = {"keep": kept, "add": [], "dropped": [], "void": []}
+		manifest = {"transitions": kept, "deadline_assignments": {"task": "deadline"}}
+
+		with (
+			patch.object(frappe, "get_doc", side_effect=[active, source]),
+			patch.object(frappe, "get_all", side_effect=[[withdrawn, unrelated], options]) as query,
+			patch.object(service, "task_is_current", return_value=True),
+			patch.object(engine, "_parse_manifest", return_value=manifest),
+			patch.object(engine, "_classify_round", return_value=classification.copy()),
+			patch.object(engine, "_current_transitions", return_value=live),
+			patch.object(engine, "_completed_vote_rows", return_value=[{"transition_uuid": "voted"}]),
+			patch.object(engine, "_amend_open_round") as amend,
+		):
+			migration._refresh_withdrawn_options(source, workflow, "Entry", uuids, "anchor", PATCH_CREATED)
+
+		self.assertEqual(query.call_args_list[0].kwargs["filters"]["cancelled_at"], ("<=", PATCH_CREATED))
+		self.assertEqual(query.call_args_list[1].kwargs["filters"]["parent"], ("in", ["withdrawn"]))
+		self.assertEqual(query.call_args_list[1].kwargs["filters"]["transition_uuid"], ("in", sorted(uuids)))
+		amend.assert_called_once_with(
+			source, active, workflow, "Entry",
+			{**classification, "keep": kept[1:], "add": [live[0]]},
+			apply_automatic=False,
+		)
 
 	def test_native_mode_leaves_position_and_personal_tasks_untouched(self):
 		with (
@@ -248,6 +379,6 @@ class TestTimesheetManagementVoteMigration(TestCase):
 			patch.object(migration, "_position_names") as scan,
 			patch.object(engine, "reconcile_source") as prepare,
 		):
-			migration._prepare_votes({WORKFLOW: ("utp_status", {"Entry"})})
+			migration._prepare_votes({WORKFLOW: ("utp_status", {"Entry": {"uuid"}})}, PATCH_CREATED)
 		scan.assert_not_called()
 		prepare.assert_not_called()

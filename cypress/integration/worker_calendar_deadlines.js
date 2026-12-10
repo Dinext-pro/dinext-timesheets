@@ -33,7 +33,15 @@ function overdueReminder() {
 }
 
 function clickReminderAction(label) {
-	cy.window().then(win => cy.contains(".modal:visible button", win.__(label)).click());
+	cy.window().then(win => {
+		cy.contains(".modal:visible button", win.__(label)).should($button => {
+			const dialog = win.cur_dialog;
+			expect(dialog?.$wrapper?.[0]).to.eq($button.closest(".modal")[0]);
+			expect(dialog.display).to.be.true;
+		}).click();
+		// Wait for Frappe to finish dismissing the reminder before opening the next form.
+		cy.contains(".modal:visible", win.__("Overdue Timesheets")).should("not.exist");
+	});
 }
 
 context("Worker calendar timesheet deadlines", () => {

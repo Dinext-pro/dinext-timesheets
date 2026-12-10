@@ -2,7 +2,9 @@ import { timesheetWorkflowActions, timesheetWorkflowControl } from "../support/t
 
 const actionsMethod = "dinext_timesheets.workflow_approval.get_timesheet_position_actions";
 const applyMethod = "dinext_timesheets.workflow_approval.apply_timesheet_position_action";
+const positionTransitionsMethod = "frappe.model.workflow.get_transitions";
 const positionApplyMethod = "frappe.model.workflow.apply_workflow";
+const rejectComment = "Explain the second task";
 const requestArgs = (request) => typeof request.body === "string"
 	? Object.fromEntries(new URLSearchParams(request.body)) : request.body;
 const contextMethod = "dinext_timesheets.dinext_timesheets.user_timesheet.api.get_timesheet_context";
@@ -162,27 +164,19 @@ describe("Delegated User Timesheet", () => {
 
 		cy.then(() => {
 			cy.login(fixture.approver, fixture.password);
-			const positionPath = "/app/user-timesheet-position/" + encodeURIComponent(positionToReject);
-			cy.openDesk(positionPath);
-			cy.location("pathname").should("eq", positionPath);
-			cy.intercept("POST", "**/api/method/" + positionApplyMethod).as("rejectPosition");
-			cy.get(".actions-btn-group:visible > button").first().click({ scrollBehavior: false });
-			cy.contains(".actions-btn-group:visible a.dropdown-item:visible", fixture.actions.reject)
-				.click({ scrollBehavior: false });
-			cy.get('.modal:visible textarea[data-fieldname="comment"]').type("Explain the second task").blur();
-			cy.get(".modal:visible .btn-primary").click({ scrollBehavior: false });
-			cy.wait("@rejectPosition").then(({ request, response }) => {
-				const args = requestArgs(request);
-				expect(args.task_name).to.be.a("string").and.not.be.empty;
-				expect(args.transition_uuid).to.be.a("string").and.not.be.empty;
-				expect(response.statusCode).to.eq(200);
-				expect(response.body.message.transitioned).to.eq(true);
-			});
-			cy.window().should((win) => {
-				expect(win.cur_frm?.doc?.name).to.eq(positionToReject);
-				expect(win.cur_frm?.doc?.status).to.eq("Rejected");
-			});
-			cy.location("pathname").should("eq", positionPath);
+			cy.openDesk("/app");
+			const doc = { doctype: "User Timesheet Position", name: positionToReject };
+			cy.call(positionTransitionsMethod, { doc }).its("body.message").then((options) => {
+				const reject = options.find(({ action }) => action === fixture.actions.reject);
+				expect(reject).to.include({ state: "Pending Approval", next_state: "Rejected" });
+				expect(Boolean(reject.custom_comment_is_required)).to.eq(true);
+				expect(reject.task_name).to.be.a("string").and.not.be.empty;
+				expect(reject.custom_transition_uuid).to.be.a("string").and.not.be.empty;
+				return cy.call(positionApplyMethod, {
+					doc, action: reject.action, comment: rejectComment,
+					task_name: reject.task_name, transition_uuid: reject.custom_transition_uuid,
+				});
+			}).its("body.message.transitioned").should("eq", true);
 		});
 
 		cy.then(() => {
@@ -196,31 +190,22 @@ describe("Delegated User Timesheet", () => {
 
 		cy.then(() => {
 			cy.login(fixture.lead, fixture.password);
-			const positionPath = "/app/user-timesheet-position/" + encodeURIComponent(positionToReject);
-			cy.openDesk(positionPath);
-			cy.location("pathname").should("eq", positionPath);
-			cy.window().should((win) => {
-				expect(win.cur_frm?.doc?.name).to.eq(positionToReject);
-				expect(win.cur_frm.doc.status).to.eq("Rejected");
-			}).then((win) => win.frappe.workflow.get_transitions(win.cur_frm.doc))
-				.should((transitions) => {
-					const edit = transitions.find((transition) => transition.action === "Edit");
-					expect(edit?.task_name, "lead's Edit task").to.be.a("string").and.not.be.empty;
-				});
-			cy.get(".actions-btn-group.dinext-workflow-actions:visible > button").first().click({ scrollBehavior: false });
-			cy.window().then((win) => {
-				cy.contains(".actions-btn-group:visible .dropdown-menu a", win.__("Edit")).should("be.visible");
-			});
-			cy.screenshot("timesheet-position-standalone-edit-action", { capture: "viewport" });
 			openForm(name, "Rejected", false);
+			const doc = { doctype: "User Timesheet Position", name: positionToReject };
+			cy.call(positionTransitionsMethod, { doc }).its("body.message").should((options) => {
+				const edit = options.find(({ action }) => action === fixture.actions.revise);
+				expect(edit).to.include({ state: "Rejected", next_state: "Editing" });
+				expect(edit.task_name, "lead's Edit task").to.be.a("string").and.not.be.empty;
+			});
 			cy.window().should((win) => {
-				expect(win.cur_frm.ts_positions?.some((row) =>
-					row.reject_reason?.includes("Explain the second task")
-				)).to.eq(true);
+				const position = win.cur_frm.ts_positions?.find(({ name }) => name === positionToReject);
+				expect(position?.reject_reason).to.contain(rejectComment);
 			});
 			cy.screenshot("timesheet-team-lead-rejected-position", { capture: "viewport" });
 			positions(name).then((rows) => {
-				expect(rows.map((row) => row.status)).to.have.members(["Rejected", "Pending Approval"]);
+				expect(rows).to.have.length(2);
+				expect(rows.find(({ name }) => name === positionToReject)?.status).to.eq("Rejected");
+				expect(rows.find(({ name }) => name !== positionToReject)?.status).to.eq("Pending Approval");
 			});
 			cy.window().should((win) => {
 				const actions = timesheetWorkflowActions(win);
@@ -231,11 +216,9 @@ describe("Delegated User Timesheet", () => {
 			pendingRounds(name).should("not.be.empty");
 			transition(name, "Edit", "Rework", true);
 			pendingRounds(name).should("be.empty");
-			positions(name).then(([position, sibling]) => {
-				expect([position.status, sibling.status]).to.deep.eq(["Editing", "Editing"]);
-				cy.call("frappe.client.get", {
-					doctype: "User Timesheet Position", name: position.name,
-				}).then(({ body }) => {
+			positions(name).then((rows) => {
+				expect(rows.map(({ status }) => status)).to.deep.eq(["Editing", "Editing"]);
+				cy.call("frappe.client.get", { doctype: doc.doctype, name: doc.name }).then(({ body }) => {
 					const doc = body.message;
 					doc.table[0].description = "Explained the work";
 					return cy.call("frappe.client.save", { doc });
@@ -243,9 +226,8 @@ describe("Delegated User Timesheet", () => {
 			});
 			openForm(name, "Rework", true);
 			cy.window().should((win) => {
-				expect(win.cur_frm.ts_positions?.some((row) =>
-					row.details.some((day) => day.description === "Explained the work")
-				)).to.eq(true);
+				const position = win.cur_frm.ts_positions?.find(({ name }) => name === positionToReject);
+				expect(position?.details.some((day) => day.description === "Explained the work")).to.eq(true);
 			});
 			cy.screenshot("timesheet-team-lead-corrected-position", { capture: "viewport" });
 			transition(name, fixture.actions.submit, "Pending Approval", false);

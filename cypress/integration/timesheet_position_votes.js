@@ -1,9 +1,10 @@
 import { checkTimesheetWorkflowControls } from "../support/timesheet_workflow_controls.js";
+import { timesheetWorkflowControl } from "../support/timesheet_workflow.js";
 
 const parentActions = "dinext_timesheets.workflow_approval.get_timesheet_position_actions";
 const parentApply = "dinext_timesheets.workflow_approval.apply_timesheet_position_action";
 const positionApply = "frappe.model.workflow.apply_workflow";
-const positionMenu = ".page-container:visible .actions-btn-group";
+const positionTransitions = "frappe.model.workflow.get_transitions";
 const commentDialog = ".modal:visible";
 const firstComment = "First review of both synthetic positions";
 const capture = (name) => cy.screenshot(name, { capture: "viewport", disableTimersAndAnimations: false });
@@ -24,16 +25,8 @@ function visitForm(slug, name) {
 	});
 }
 
-function chooseAction(menu, label, screenshot) {
-	cy.get(menu + " > button:visible").should("have.length", 1).then(([button]) => {
-		if (button.getAttribute("aria-expanded") !== "true") button.click();
-	});
-	const action = () => cy.contains(
-		menu + " a.dropdown-item:visible", new RegExp("^\\s*" + Cypress._.escapeRegExp(label) + "\\s*$")
-	).should("be.visible");
-	action();
-	if (screenshot) capture(screenshot);
-	action().click({ scrollBehavior: false });
+function getPosition(name) {
+	return cy.call("frappe.client.get", { doctype: "User Timesheet Position", name }).its("body.message");
 }
 
 function confirmVote(comment, screenshot) {
@@ -119,20 +112,27 @@ describe("Personal votes on timesheet positions", { viewportWidth: 1280, viewpor
 		capture("00-dinext-workspace-css");
 	});
 
+	it("redirects a saved position to its parent timesheet", () => {
+		cy.login(fixture.actor, fixture.password);
+		cy.visit("/app/user-timesheet-position/" + encodeURIComponent(fixture.positions[0]));
+		cy.location("pathname").should("eq", "/app/user-timesheet/" + encodeURIComponent(fixture.parent));
+		expectTimesheet(fixture, "Pending Approval", [fixture.initial_state, fixture.initial_state]);
+		cy.window().should((win) => {
+			expect(timesheetWorkflowControl(win, fixture.action)).to.have.length(1);
+		});
+		capture("position-link-redirects-to-timesheet");
+	});
+
 	it("shows the position to a reader with the same role and rejects a decision without a personal task", () => {
 		cy.login(fixture.observer, fixture.password);
-		visitForm("user-timesheet-position", fixture.positions[0]);
-		cy.window().should((win) => {
-			expect(win.frappe.user_roles).to.include(fixture.role);
-			expect(win.cur_frm.doc.status).to.equal(fixture.initial_state);
-		});
-		cy.window().then((win) => win.frappe.workflow.get_transitions(win.cur_frm.doc))
-			.should((options) => expect(options.map(({ action }) => action)).not.to.include(fixture.action));
-		cy.contains(positionMenu + " .dropdown-item", fixture.action).should("not.exist");
-		capture("01-position-readable-without-personal-task");
-
 		cy.intercept("POST", "**/api/method/" + parentActions).as("observerActions");
 		visitForm("user-timesheet", fixture.parent);
+		cy.window().should((win) => expect(win.frappe.user_roles).to.include(fixture.role));
+		getPosition(fixture.positions[0]).then((doc) => {
+			expect(doc.status).to.equal(fixture.initial_state);
+			return cy.call(positionTransitions, { doc: JSON.stringify(doc) }).its("body.message")
+				.should((options) => expect(options.map(({ action }) => action)).not.to.include(fixture.action));
+		});
 		cy.wait("@observerActions").then(({ response }) => {
 			expect(response.statusCode).to.equal(200);
 			expect(response.body.message.actions.map(({ action }) => action)).not.to.include(fixture.action);
@@ -183,41 +183,31 @@ describe("Personal votes on timesheet positions", { viewportWidth: 1280, viewpor
 		cy.contains(".dinext-workflow-comments", firstComment).should("be.visible");
 		capture("07-timesheet-after-first-personal-votes");
 
-		visitForm("user-timesheet-position", fixture.positions[0]);
-		cy.window().should((win) => expect(win.cur_frm.doc.status).to.equal(fixture.initial_state));
-		cy.contains(".dinext-workflow-comments", firstComment).should("be.visible");
 		cy.get(".dinext-pending-approvers .dinext-workflow-help").should("be.visible").click({ scrollBehavior: false });
 		const diagram = ".dinext-workflow-diagram-dialog:visible";
-		cy.get(diagram + " button.dinext-diagram-node[data-current='true']").click();
+		cy.get(diagram + " button.dinext-diagram-node[data-current='true']").first().click();
 		cy.get(diagram + " .dinext-diagram-details").should("contain", fixture.actor_name)
 			.and("contain", firstComment);
 		capture("08-first-vote-in-open-round-history");
 
 		cy.login(fixture.other, fixture.password);
-		visitForm("user-timesheet-position", fixture.positions[0]);
-		cy.get(positionMenu).should("have.class", "dinext-workflow-actions");
-		cy.window().then((win) => win.frappe.workflow.get_transitions(win.cur_frm.doc)).should((options) => {
-			const selected = options.find(({ action }) => action === fixture.action);
-			expect(selected).to.include({ task_name: fixture.other_tasks[0], custom_transition_uuid: fixture.uuids[0] });
-			expect(Boolean(selected.custom_comment_is_required)).to.equal(true);
-		});
-		cy.intercept("POST", "**/api/method/" + positionApply).as("standaloneSecondVote");
-		chooseAction(positionMenu, fixture.action, "09-standalone-position-actions");
-		confirmVote("Second review of the first synthetic position", "09a-standalone-position-comment");
-		cy.wait("@standaloneSecondVote").then(({ request, response }) => {
-			expect(requestData(request)).to.include({
-				action: fixture.action,
-				task_name: fixture.other_tasks[0],
-				transition_uuid: fixture.uuids[0],
-			});
-			expect(response.statusCode).to.equal(200);
-			expect(response.body.message.transitioned).to.equal(true);
-		});
-		cy.window().should((win) => expect(win.cur_frm.doc.status).to.equal(fixture.target_state));
-		cy.location("pathname").should("eq", "/app/user-timesheet-position/" + encodeURIComponent(fixture.positions[0]));
-		capture("10-first-position-after-quorum");
-
 		visitForm("user-timesheet", fixture.parent);
+		getPosition(fixture.positions[0]).then((doc) => {
+			const source = JSON.stringify(doc);
+			return cy.call(positionTransitions, { doc: source }).its("body.message").then((options) => {
+				const option = options.find(({ action }) => action === fixture.action);
+				expect(option).to.include({ task_name: fixture.other_tasks[0], custom_transition_uuid: fixture.uuids[0] });
+				expect(Boolean(option.custom_comment_is_required)).to.equal(true);
+				return cy.call(positionApply, {
+					doc: source,
+					action: fixture.action,
+					task_name: option.task_name,
+					transition_uuid: option.custom_transition_uuid,
+					comment: "Second review of the first synthetic position",
+				}).its("body.message.transitioned").should("equal", true);
+			});
+		});
+		cy.reload();
 		expectTimesheet(fixture, "Pending Approval", [fixture.target_state, fixture.initial_state]);
 		capture("11-timesheet-waits-for-second-position");
 		cy.intercept("POST", "**/api/method/" + parentApply).as("remainingPositionVote");

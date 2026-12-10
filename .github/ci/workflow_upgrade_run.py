@@ -51,6 +51,14 @@ def main():
             if fetch:
                 repo = app.replace("_", "-")
                 run("git", "fetch", "--no-tags", "--depth=1", f"https://github.com/Dinext-pro/{repo}.git", sha, cwd=app_root)
+            if run("git", "status", "--porcelain", "--untracked-files=normal", cwd=app_root, capture=True):
+                # Migrations can rewrite fixture files in this disposable checkout.
+                run(
+                    "git", "-c", "user.name=GitHub Actions",
+                    "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+                    "stash", "push", "--include-untracked", "--message", "Generated during Workflow upgrade",
+                    cwd=app_root,
+                )
             run("git", "checkout", "--detach", sha, cwd=app_root)
 
     def drain_migration_jobs():

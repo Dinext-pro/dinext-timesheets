@@ -41,13 +41,21 @@ def prepare_settings():
 
 
 def create_open_round():
-    from dinext_common.tests.ui_test_helpers import _ensure_role, _ensure_user
     from dinext_common.workflow_approval import engine
 
-    _ensure_role(ROLE)
+    frappe.get_doc({"doctype": "Role", "role_name": ROLE, "desk_access": 1}).insert(ignore_permissions=True)
     reviewers = [f"upgrade-reviewer-{number}@example.invalid" for number in (1, 2)]
     for reviewer in reviewers:
-        _ensure_user(reviewer, "Workflow migration reviewer", ["Desk User", ROLE])
+        frappe.get_doc({
+            "doctype": "User",
+            "email": reviewer,
+            "first_name": "Workflow migration reviewer",
+            "enabled": 1,
+            "user_type": "System User",
+            "language": "en",
+            "send_welcome_email": 0,
+            "roles": [{"role": ROLE}],
+        }).insert(ignore_permissions=True)
     frappe.get_doc({
         "doctype": "DocType", "name": SYNTHETIC_DOCTYPE, "module": "Custom", "custom": 1,
         "autoname": "hash", "fields": [{"fieldname": "state", "label": "State", "fieldtype": "Data"}],

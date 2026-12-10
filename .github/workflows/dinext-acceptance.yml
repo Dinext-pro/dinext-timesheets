@@ -87,7 +87,20 @@ jobs:
         run: node --test tests/js/*.test.cjs tests/js/*.test.mjs tests/client/*.test.cjs
       - name: Run server and browser acceptance
         if: ${{ !inputs.upgrade_only }}
-        run: python .ci-workflow/.github/ci/workflow_acceptance.py "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.ci-support/.github/ci"
+        run: |
+          google-chrome --version
+          python - <<'PYTHON'
+          from pathlib import Path
+
+          # The pinned shared runner hardcodes Electron, which crashed during Timesheets acceptance.
+          runner = Path(".ci-workflow/.github/ci/workflow_acceptance.py")
+          source = runner.read_text()
+          browser_argument = '"electron", *config_args, "--spec"'
+          if source.count(browser_argument) != 1:
+              raise SystemExit("Expected one browser argument in the pinned Workflow acceptance runner")
+          runner.write_text(source.replace(browser_argument, '"chrome", *config_args, "--spec"'))
+          PYTHON
+          python .ci-workflow/.github/ci/workflow_acceptance.py "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.ci-support/.github/ci"
       - name: Verify the UTP edit migration
         if: ${{ !inputs.upgrade_only }}
         run: |

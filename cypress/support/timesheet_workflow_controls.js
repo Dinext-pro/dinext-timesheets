@@ -93,6 +93,10 @@ export function checkTimesheetWorkflowControls() {
 			cy.screenshot("02-one-transition-button", { capture: "viewport" });
 			cy.get("button.dinext-timesheet-workflow-help:visible").focus().type("{enter}");
 			cy.get(dialog).should("be.visible");
+			// Bootstrap ignores dismissal during the opening transition.
+			cy.window().should((win) => {
+				expect(win.cur_dialog?.$wrapper?.is(dialog), "opened Workflow dialog").to.eq(true);
+			});
 			cy.screenshot("03-help-opens-diagram", { capture: "viewport" });
 			cy.get(`${dialog} .btn-modal-close`).click();
 			cy.get(dialog).should("not.exist");

@@ -36,6 +36,7 @@ jobs:
       DINEXT_WIKI_PUBLISH_ENABLED: '0'
       WORKFLOW_COMMON_SHA: def4f6d8052244b19566f0ad8c4acc34a13470a4
       WORKFLOW_GOALS_SHA: 2f1fc548950d4d7ba2d5cd0631b305a9726d43f3
+      WORKFLOW_CHROME_VERSION: '157.0.8103.78'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -85,20 +86,33 @@ jobs:
       - name: Run Timesheets client tests
         if: ${{ !inputs.upgrade_only }}
         run: node --test tests/js/*.test.cjs tests/js/*.test.mjs tests/client/*.test.cjs
+      - name: Install Chrome for Testing
+        if: ${{ !inputs.upgrade_only }}
+        id: setup-chrome
+        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
+        with:
+          chrome-version: ${{ env.WORKFLOW_CHROME_VERSION }}
       - name: Run server and browser acceptance
         if: ${{ !inputs.upgrade_only }}
+        env:
+          WORKFLOW_CHROME_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
         run: |
-          google-chrome --version
+          version="$("$WORKFLOW_CHROME_PATH" --version)"
+          printf '%s\n' "$version"
+          case "$version " in
+            "Google Chrome for Testing $WORKFLOW_CHROME_VERSION "*) ;;
+            *) printf 'Expected Chrome for Testing %s\n' "$WORKFLOW_CHROME_VERSION" >&2; exit 1 ;;
+          esac
           python - <<'PYTHON'
           from pathlib import Path
 
-          # The pinned shared runner hardcodes Electron, which crashed during Timesheets acceptance.
+          # Cypress 13 needs Chrome for Testing 157 to switch specs.
           runner = Path(".ci-workflow/.github/ci/workflow_acceptance.py")
           source = runner.read_text()
           browser_argument = '"electron", *config_args, "--spec"'
           if source.count(browser_argument) != 1:
               raise SystemExit("Expected one browser argument in the pinned Workflow acceptance runner")
-          runner.write_text(source.replace(browser_argument, '"chrome", *config_args, "--spec"'))
+          runner.write_text(source.replace(browser_argument, 'os.environ["WORKFLOW_CHROME_PATH"], *config_args, "--spec"'))
           PYTHON
           python .ci-workflow/.github/ci/workflow_acceptance.py "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.ci-support/.github/ci"
       - name: Verify the UTP edit migration

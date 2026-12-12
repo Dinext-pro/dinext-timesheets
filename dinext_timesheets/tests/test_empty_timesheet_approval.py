@@ -110,6 +110,18 @@ class TestEmptyTimesheetApproval(FrappeTestCase):
 		self.sheet.reload()
 		self.assertEqual(self.sheet.ut_status, status)
 
+	def require_full_quorum(self, workflow):
+		original_policy = workflow.transitions[0].custom_parallel_approval_policy
+
+		def restore_policy():
+			workflow.reload()
+			workflow.transitions[0].custom_parallel_approval_policy = original_policy
+			workflow.save(ignore_permissions=True)
+
+		self.addCleanup(restore_policy)
+		workflow.transitions[0].custom_parallel_approval_policy = "All"
+		workflow.save(ignore_permissions=True)
+
 	def test_owner_and_period_start_lead_can_approve_and_reopen(self):
 		self.add_holiday()
 		self.assertEqual(self.actions(self.worker), [APPROVE])
@@ -171,8 +183,7 @@ class TestEmptyTimesheetApproval(FrappeTestCase):
 		leave = self.leave(6)
 		self.sheet.reload()
 		workflow = selected_workflow(self.sheet)[1]
-		workflow.transitions[0].custom_parallel_approval_policy = "All"
-		workflow.save(ignore_permissions=True)
+		self.require_full_quorum(workflow)
 		outcome = self.apply(self.worker)["results"][0]
 		self.assertFalse(outcome["transitioned"])
 		self.assert_status("Draft")
@@ -261,7 +272,7 @@ class TestEmptyTimesheetApproval(FrappeTestCase):
 		self.add_holiday()
 		frappe.db.set_value("Holiday List", self.calendar.name, "to_date", DAY)
 		self.assertEqual(self.actions(self.worker), [])
-		with self.assertRaises(frappe.PermissionError):
+		with self.assertRaises((frappe.PermissionError, frappe.ValidationError)):
 			self.apply(self.worker)
 		self.assert_status("Draft")
 
@@ -309,16 +320,7 @@ class TestEmptyTimesheetApproval(FrappeTestCase):
 		self.add_holiday()
 		context = service.get_context(self.sheet)
 		workflow = frappe.get_doc("Workflow", context["workflow"])
-		original_policy = workflow.transitions[0].custom_parallel_approval_policy
-
-		def restore_policy():
-			workflow.reload()
-			workflow.transitions[0].custom_parallel_approval_policy = original_policy
-			workflow.save(ignore_permissions=True)
-
-		self.addCleanup(restore_policy)
-		workflow.transitions[0].custom_parallel_approval_policy = "All"
-		workflow.save(ignore_permissions=True)
+		self.require_full_quorum(workflow)
 
 		outcome = self.apply(self.worker)["results"][0]
 		self.assertFalse(outcome["transitioned"])

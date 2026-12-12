@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import frappe
 
-from dinext_timesheets.empty_timesheet_workflow import APPROVE, RETURN_TO_EDITING, STATE_FIELD
+from dinext_timesheets.empty_timesheet_workflow import APPROVAL_GUARD, APPROVE, RETURN_TO_EDITING, STATE_FIELD
 from dinext_timesheets.timesheet_status import (
 	APPROVED_TIMESHEET_STATUSES,
 	PARENT_APPROVED,
@@ -23,13 +23,18 @@ DEFAULTS = (
 
 def definitions():
 	for name, statuses, initial, action, result, transition_uuid in DEFAULTS:
+		scope = f"doc.ut_status in {statuses!r}"
+		if result == PARENT_APPROVED:
+			condition = f"{APPROVAL_GUARD} and {scope}"
+		else:
+			condition = (
+				f"{scope} and not frappe.db.get_value("
+				"'User Timesheet Position', {'user_timesheet': doc.name}, 'name')"
+			)
 		yield {
 			"doctype": "Workflow", "workflow_name": name, "document_type": DOCTYPE,
 			"workflow_state_field": STATE_FIELD, "send_email_alert": 0,
-			"custom_activation_condition": (
-				f"doc.ut_status in {statuses!r} and not frappe.db.get_value("
-				"'User Timesheet Position', {'user_timesheet': doc.name}, 'name')"
-			),
+			"custom_activation_condition": condition,
 			"custom_recheck_approver_eligibility": 1,
 			"states": [
 				{"state": initial, "doc_status": "0", "allow_edit": "All"},

@@ -47,9 +47,9 @@ def approval_activation_condition(workflow):
 	"""Keep the eligibility guard alongside the administrator's condition."""
 	if workflow.document_type != "User Timesheet" or workflow.workflow_state_field != STATE_FIELD:
 		return None
-	targets = {row.next_state for row in workflow.transitions}
+	targets = {row.next_state for row in (workflow.get("transitions") or ())}
 	results = {
-		row.update_value for row in workflow.states
+		row.update_value for row in (workflow.get("states") or ())
 		if row.state in targets and row.update_field == "ut_status"
 	}
 	if PARENT_APPROVED not in results:

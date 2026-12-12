@@ -1,3 +1,4 @@
+import "../../../frappe/node_modules/cypress-real-events/support.js";
 import { checkTimesheetWorkflowControls } from "../support/timesheet_workflow_controls.js";
 import { timesheetWorkflowControl } from "../support/timesheet_workflow.js";
 
@@ -180,7 +181,10 @@ describe("Personal votes on timesheet positions", { viewportWidth: 1280, viewpor
 		confirmVote(firstComment, "06-required-comment-for-two-personal-votes");
 		expectParentVote("@firstPositionVotes", fixture, [0, 1], fixture.actor_tasks, false);
 		expectTimesheet(fixture, "Pending Approval", [fixture.initial_state, fixture.initial_state]);
-		cy.contains(".dinext-workflow-comments", firstComment).should("be.visible");
+		cy.get(".dinext-workflow-comments").should("not.exist");
+		cy.get(`[row-id="${fixture.positions[0]}"] [col-id="project_label"]`)
+			.realHover();
+		cy.contains(".ut-reject-reason", firstComment).should("be.visible");
 		capture("07-timesheet-after-first-personal-votes");
 
 		cy.get(".dinext-pending-approvers .dinext-workflow-help").should("be.visible").click({ scrollBehavior: false });

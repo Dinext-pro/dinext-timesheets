@@ -218,7 +218,10 @@ def _approval_errors(parent):
 
 
 def is_approval_eligible(parent) -> bool:
-	if parent.is_new() or parent.docstatus != 0 or parent.ut_status not in EDITABLE_STATUSES:
+	if parent.docstatus != 0 or parent.ut_status not in EDITABLE_STATUSES:
+		return False
+	# Frappe prepares Workflow state before inserting a named document.
+	if parent.is_new() and not parent.flags.in_insert:
 		return False
 	if has_positions(parent.name):
 		return False

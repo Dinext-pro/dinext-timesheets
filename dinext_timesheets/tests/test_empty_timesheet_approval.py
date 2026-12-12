@@ -9,7 +9,7 @@ from frappe.utils import getdate, nowdate
 from dinext_timesheets import workflow_approval
 from dinext_timesheets.dinext_timesheets.user_timesheet.events import journal, user_timesheet_position
 from dinext_timesheets.empty_timesheet_refresh import reconcile_empty_timesheets
-from dinext_timesheets.empty_timesheet_workflow import selected_workflow
+from dinext_timesheets.empty_timesheet_workflow import STATE_FIELD, selected_workflow
 
 APPROVE = "Approve"
 RETURN = "Return to Editing"
@@ -71,10 +71,10 @@ class TestEmptyTimesheetApproval(FrappeTestCase):
 			"roles": [{"role": role} for role in roles],
 		}).name
 
-	def make_timesheet(self):
+	def make_timesheet(self, start=DAY, end=NEXT_DAY):
 		return self.insert("User Timesheet", {
 			"timesheet_from": self.worker, "timesheet_from_name": self.marker,
-			"ts_valid_from": DAY, "ts_valid_for": NEXT_DAY, "ts_from_template": self.template.name,
+			"ts_valid_from": start, "ts_valid_for": end, "ts_from_template": self.template.name,
 			"ut_status": "Draft",
 		}, set_name=self.marker + "-" + frappe.generate_hash(length=8))
 
@@ -154,6 +154,16 @@ class TestEmptyTimesheetApproval(FrappeTestCase):
 		self.assertEqual(self.sheet.total_hours_schedule, 6)
 		self.assertEqual(self.sheet.total_hours_leave, 6)
 		self.assertEqual(self.sheet.total_hours_to_work, 0)
+
+	def test_eligible_insert_prepares_the_native_workflow_state(self):
+		from dinext_common.workflow_approval import lifecycle
+
+		holiday = "2026-11-06"
+		self.calendar.append("holidays", {"holiday_date": holiday, "description": "Holiday"})
+		self.calendar.save(ignore_permissions=True)
+		with patch.object(lifecycle, "is_engine_enabled", return_value=False):
+			sheet = self.make_timesheet(holiday, holiday)
+		self.assertEqual(sheet.reload().get(STATE_FIELD), "Draft")
 
 	def test_zero_schedule_activates_workflow(self):
 		self.assertIsNone(selected_workflow(self.sheet))

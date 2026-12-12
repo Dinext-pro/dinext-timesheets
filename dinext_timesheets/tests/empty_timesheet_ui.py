@@ -109,7 +109,7 @@ def cli_cleanup(name):
 
 
 @whitelist_for_tests(methods=["POST"])
-def seed(native_write=0):
+def seed(native_write=0, schedule=None):
 	_require_admin()
 	marker = PREFIX + frappe.generate_hash(length=10)
 	email = marker + "@example.com"
@@ -128,11 +128,12 @@ def seed(native_write=0):
 		"holiday_list_name": marker, "from_date": "2026-11-01", "to_date": "2026-11-30",
 		"holidays": [
 			{"holiday_date": "2026-11-07", "description": "Weekend"},
-			{"holiday_date": "2026-11-08", "description": "Weekend"},
+			*([{"holiday_date": "2026-11-08", "description": "Weekend"}] if schedule is None else []),
 		],
 	})
 	hours = _insert("Working Hours On Date", {
 		"hod_subject": marker, "hod_from_date": "2026-11-01", "hod_to_date": "2026-11-30",
+		"hod_working_hours_table": [{"wht_date": "2026-11-08", "wht_hours": 0}] if schedule == "zero" else [],
 	})
 	template = _insert("Timesheet Template", {
 		"ttsubject": marker, "enabled": 1, "ttreporting_period": "Недельный",

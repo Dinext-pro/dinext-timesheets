@@ -256,6 +256,19 @@ permission_query_conditions = {
 doc_events = {
 	"Application For Leave": {
 		"on_change": "dinext_timesheets.manual_review.review_changed_leave",
+		"after_delete": "dinext_timesheets.empty_timesheet_refresh.on_leave_changed",
+	},
+	"Holiday List": {
+		"on_update": "dinext_timesheets.empty_timesheet_refresh.on_calendar_changed",
+	},
+	"Timesheet Template": {
+		"on_update": "dinext_timesheets.empty_timesheet_refresh.on_calendar_changed",
+	},
+	"Working Hours On Date": {
+		"on_update": "dinext_timesheets.empty_timesheet_refresh.on_calendar_changed",
+	},
+	"Worker": {
+		"on_update": "dinext_timesheets.empty_timesheet_refresh.on_calendar_changed",
 	},
 	"Project": {
 		"on_change": "dinext_timesheets.manual_review.review_closed_project",

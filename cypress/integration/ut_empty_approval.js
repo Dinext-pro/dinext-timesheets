@@ -34,7 +34,9 @@ describe("Empty timesheet schedule eligibility", () => {
 				expect(win.cur_frm.doc.name).to.eq(covered.name);
 				expect(timesheetWorkflowControl(win, "Approve").length).to.eq(1);
 			});
+			cy.intercept("POST", `**/api/method/${applyMethod}`).as("approveZeroHourTimesheet");
 			cy.clickWorkflowAction("Approve");
+			cy.wait("@approveZeroHourTimesheet").its("response.statusCode").should("equal", 200);
 			cy.window().should((win) => expect(win.cur_frm.doc.ut_status).to.eq("Approved"));
 		});
 	});

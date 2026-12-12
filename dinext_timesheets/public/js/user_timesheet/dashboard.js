@@ -6,6 +6,8 @@
  * JE link lives on DocType (`custom_user_timesheet`). Do not add_transactions
  * or refresh(): both duplicate the badge; refresh() also reset()s.
  */
+import { setPositionWorkflowComments } from "./table.js";
+
 const PENDING_APPROVERS =
 	"dinext_common.workflow_approval.api.get_pending_approvers";
 const REBUILD_ROUNDS =
@@ -23,7 +25,6 @@ export async function showTimesheetDashboard(frm) {
 		route: frappe.get_route_str(),
 		generation: (frm._ut_dash_gen = (frm._ut_dash_gen || 0) + 1),
 	};
-	const comments = frappe.dinext.refreshWorkflowComments(frm, { showReferences: true });
 	frappe.dinext.paintPendingApprovers(frm, []);
 	applyPositionApproverTitles(frm, []);
 	paintDeadline(frm);
@@ -31,7 +32,7 @@ export async function showTimesheetDashboard(frm) {
 	applyJournalEntryConnections(frm);
 	if (frm.is_new() || !requested.name) return;
 
-	const [approvers, deadlineState, rebuildRounds] = await Promise.all([
+	const [approvers, deadlineState, rebuildRounds, comments] = await Promise.all([
 		frappe.dinext.workflowRequest(PENDING_APPROVERS, {
 			doctype: requested.doctype,
 			name: requested.name,
@@ -40,10 +41,14 @@ export async function showTimesheetDashboard(frm) {
 			name: requested.name,
 		}).catch(() => null),
 		frappe.dinext.workflowRequest(REBUILD_ROUNDS, { timesheet_name: requested.name }).catch(() => []),
-		comments,
+		frappe.dinext.workflowRequest("dinext_common.workflow_approval.api.get_workflow_comments", {
+			doctype: requested.doctype,
+			name: requested.name,
+		}).catch(() => []),
 	]);
 	if (!isCurrentRequest(frm, requested)) return;
 
+	setPositionWorkflowComments(frm, comments);
 	applyPositionApproverTitles(frm, approvers);
 	if (frm.doc.ut_status === "Pending Approval") {
 		frappe.dinext.paintPendingApprovers(frm, approvers);

@@ -45,7 +45,7 @@ export function syncRowsFromTable(frm) {
 		return;
 	}
 	const raw = Array.isArray(table.sourceData) ? table.sourceData : state.rows || [];
-	const rows = attachRejectReasonRows(raw, state._rejectHoverParent);
+	const rows = attachRejectReasonRows(raw, state._rejectHoverParent, state.workflowComments);
 	const changed = rows.length !== raw.length || rows.some((row, i) => row !== raw[i]);
 	state.rows = rows;
 	syncTableSource(frm, rows);

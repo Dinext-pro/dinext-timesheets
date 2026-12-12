@@ -1,6 +1,7 @@
 """Temporary records for Timesheet pending approver and audit comment displays."""
 
 import frappe
+from frappe.sessions import clear_sessions
 from frappe.tests.ui_test_helpers import whitelist_for_tests
 
 from dinext_common.tests.required_pending_ui import _set_workflow_comments, _tasks, _workflow
@@ -50,6 +51,7 @@ def cleanup_required_pending_cypress():
 	):
 		frappe.delete_doc_if_exists(doctype, NAME, force=True)
 	for user in USERS:
+		clear_sessions(user=user, force=True)
 		frappe.delete_doc_if_exists("User", user, force=True)
 	for doctype in ("Custom DocPerm", "DocType Permission Condition"):
 		frappe.db.delete(doctype, {"role": ROLE})
@@ -121,6 +123,11 @@ def set_required_pending_optional(optional: int):
 def set_workflow_comments_cypress(mode: str):
 	positions = _fixture_positions()
 	result = _set_workflow_comments(POSITION, positions, NAME, "Pending Approval", USERS, mode)
+	if mode == "mixed":
+		frappe.db.set_value("Workflow Task", {
+			"reference_doctype": POSITION, "reference_name": positions[1], "workflow": NAME,
+			"vote_comment": "Correct the dates",
+		}, "vote_comment", "Confirm the total hours", update_modified=False)
 	_adopt_position_tasks(positions)
 	return result
 

@@ -110,11 +110,13 @@ const pendingRows = [
   { reference_name: "position-1", approver: "alice", approver_name: "Alice" },
 ];
 const rebuildRounds = [{ reference_name: "position-1", name: "round-1" }];
+const workflowComments = [{ reference_name: "position-1", author_name: "Alice", comment: "Please review" }];
 function dashboardHarness(request = async () => undefined) {
   const messages = [];
   const requests = [];
   const connections = new Set();
   let rebuilds = [];
+  let remarks = [];
   let route = "Form/User Timesheet/timesheet";
   function selection(nodes) {
     return {
@@ -157,6 +159,7 @@ function dashboardHarness(request = async () => undefined) {
   const names = (rows) => rows.map((row) => `Shared ${row.approver_name}`);
   const context = {
     console,
+    setPositionWorkflowComments(_frm, rows) { remarks = rows; },
     __: (value, args = []) => value.replace(/\{(\d+)\}/g, (_, index) => args[index]),
     document: { body: { classList: {
       add: (value) => connections.add(value),
@@ -170,7 +173,6 @@ function dashboardHarness(request = async () => undefined) {
       model: { can_read: () => true },
       utils: { comma_and: (values) => values.join(", "), escape_html: (value) => value },
       dinext: {
-        async refreshWorkflowComments() {},
         getPendingApproverNames: names,
         paintPendingApprovers(_frm, rows) {
           find(".dinext-pending-approvers").remove();
@@ -179,22 +181,27 @@ function dashboardHarness(request = async () => undefined) {
         paintRebuildRounds(_dashboard, rows) { rebuilds = [...rows]; },
         async workflowRequest(method, args) {
           const kind = method.endsWith("get_pending_approvers") ? "pending"
-            : method.endsWith("get_deadline_state") ? "deadline" : "rebuild";
+            : method.endsWith("get_deadline_state") ? "deadline"
+            : method.endsWith("get_workflow_comments") ? "comments" : "rebuild";
           requests.push({ kind, args });
           const result = await request(kind, args);
           if (result !== undefined) return result;
           return kind === "pending" ? pendingRows
-            : kind === "deadline" ? { overdue: true, deadline: "2026-11-01" } : rebuildRounds;
+            : kind === "deadline" ? { overdue: true, deadline: "2026-11-01" }
+            : kind === "comments" ? workflowComments : rebuildRounds;
         },
       },
     },
   };
-  vm.runInNewContext(dashboardSource.replace("export async function", "async function"), context);
+  const dashboard = dashboardSource
+    .replace('import { setPositionWorkflowComments } from "./table.js";', "")
+    .replace("export async function", "async function");
+  vm.runInNewContext(dashboard, context);
   return {
     form, messages, requests, addMessage,
     setRoute(value) { route = value; },
     show: () => context.showTimesheetDashboard(form),
-    snapshot: () => JSON.stringify({ messages, rebuilds, connections: [...connections], rows: form.ut.rows }),
+    snapshot: () => JSON.stringify({ messages, rebuilds, remarks, connections: [...connections], rows: form.ut.rows }),
   };
 }
 
@@ -214,6 +221,7 @@ test("uses shared approver rendering and tooltips while preserving unrelated mes
   assert.equal(harness.messages.filter((item) => item.classes.includes("dinext-timesheet-deadline")).length, 1);
   assert.equal(harness.form.ut.rows[0].approver_tooltip, "Shared Alice");
   assert.ok(harness.snapshot().includes("round-1"));
+  assert.ok(harness.snapshot().includes("Please review"));
   assert.ok(!harness.snapshot().includes("ut-show-connections"));
 
   harness.form.doc.ut_status = "Approved";
@@ -243,7 +251,7 @@ for (const state of ["new", "missing name", "empty", "pending failure"]) {
   });
 }
 
-for (const kind of ["pending", "deadline", "rebuild"]) {
+for (const kind of ["pending", "deadline", "rebuild", "comments"]) {
   for (const changed of ["name", "doctype", "generation", "route"]) {
     test(`ignores a delayed ${kind} response after the document ${changed} changes`, async () => {
       const response = deferred();
@@ -273,6 +281,7 @@ for (const kind of ["pending", "deadline", "rebuild"]) {
       response.resolve(kind === "pending" ? [
         { reference_name: "position-1", approver: "old", approver_name: "Old" },
       ] : kind === "deadline" ? { overdue: true, deadline: "old deadline" }
+        : kind === "comments" ? [{ reference_name: "old-position", author_name: "Old", comment: "Old comment" }]
         : [{ reference_name: "old-position", name: "old-round" }]);
       await first;
       assert.equal(harness.snapshot(), snapshot);

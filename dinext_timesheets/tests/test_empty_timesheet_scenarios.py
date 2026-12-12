@@ -45,12 +45,17 @@ class TestEmptyTimesheetScenarios(TestCase):
 		from frappe.model import workflow
 
 		parent = frappe._dict(doctype="User Timesheet", name="UT")
-		approve = frappe._dict(action="Approve")
-		return_to_editing = frappe._dict(action="Return to Editing")
+		approve = frappe._dict(action="Approve", next_state="Approved")
+		return_to_editing = frappe._dict(action="Return to Editing", next_state="Rework")
 		transitions = [approve, return_to_editing]
+		definition = frappe._dict(states=[
+			frappe._dict(state="Approved", update_field="ut_status", update_value="Approved"),
+			frappe._dict(state="Rework", update_field="ut_status", update_value="Rework"),
+		])
 		with (
-			patch.object(empty, "selected_workflow", return_value=("Empty",)) as selection,
+			patch.object(empty, "selected_workflow", return_value=("Empty", definition, empty.STATE_FIELD, "Draft")) as selection,
 			patch.object(empty, "has_positions", return_value=False),
+			patch.object(empty, "is_approval_eligible", return_value=True) as eligible,
 			patch.object(frappe, "session", frappe._dict(user="worker@example.test")),
 			patch.object(frappe, "has_permission", return_value=True) as write,
 			patch.object(workflow, "has_approval_access", return_value=True),
@@ -59,6 +64,8 @@ class TestEmptyTimesheetScenarios(TestCase):
 		):
 			self.assertEqual(empty.filter_native_transitions(parent, transitions), [approve])
 			write.assert_called_once_with(parent, "write", ignore_share_permissions=True)
+			eligible.return_value = False
+			self.assertEqual(empty.filter_native_transitions(parent, transitions), [])
 			write.return_value = False
 			self.assertEqual(empty.filter_native_transitions(parent, transitions), [])
 			selection.return_value = None
@@ -67,6 +74,8 @@ class TestEmptyTimesheetScenarios(TestCase):
 	def test_defaults_use_standard_workflow_states_and_one_personal_decision(self):
 		rows = list(defaults.definitions())
 		self.assertEqual([row["states"][-1]["update_value"] for row in rows], ["Approved", "Rework"])
+		self.assertIn(empty.APPROVAL_GUARD, rows[0]["custom_activation_condition"])
+		self.assertNotIn(empty.APPROVAL_GUARD, rows[1]["custom_activation_condition"])
 		for row in rows:
 			validate_condition(row["custom_activation_condition"])
 			self.assertEqual(row["workflow_state_field"], empty.STATE_FIELD)

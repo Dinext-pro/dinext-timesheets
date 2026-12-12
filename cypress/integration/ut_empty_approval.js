@@ -4,6 +4,44 @@ const fixtureMethod = "dinext_timesheets.tests.empty_timesheet_ui";
 const applyMethod = "dinext_timesheets.workflow_approval.apply_timesheet_position_action";
 const sourceApplyMethod = "frappe.model.workflow.apply_workflow";
 
+describe("Empty timesheet schedule eligibility", () => {
+	const fixtures = [];
+
+	after(() => {
+		for (const fixture of fixtures) {
+			cy.task("emptyTimesheetScheduleCleanup", fixture.name, { timeout: 310000 }).should("equal", true);
+		}
+	});
+
+	it("offers approval for a zero-hour date and withholds it for an uncovered date", () => {
+		for (const schedule of ["uncovered", "zero"]) {
+			cy.task("emptyTimesheetScheduleSeed", schedule, { timeout: 310000 }).then((fixture) => {
+				fixtures.push(fixture);
+			});
+		}
+		cy.then(() => {
+			const [uncovered, covered] = fixtures;
+			cy.login(uncovered.user, uncovered.password);
+			cy.openDesk(`/app/user-timesheet/${encodeURIComponent(uncovered.name)}`);
+			cy.window().should((win) => {
+				expect(win.cur_frm.doc.name).to.eq(uncovered.name);
+				expect(win.cur_frm.doc.empty_timesheet_approval_eligible).to.eq(0);
+				expect(timesheetWorkflowControl(win, "Approve").length).to.eq(0);
+			});
+			cy.login(covered.user, covered.password);
+			cy.openDesk(`/app/user-timesheet/${encodeURIComponent(covered.name)}`);
+			cy.window().should((win) => {
+				expect(win.cur_frm.doc.name).to.eq(covered.name);
+				expect(timesheetWorkflowControl(win, "Approve").length).to.eq(1);
+			});
+			cy.intercept("POST", `**/api/method/${applyMethod}`).as("approveZeroHourTimesheet");
+			cy.clickWorkflowAction("Approve");
+			cy.wait("@approveZeroHourTimesheet").its("response.statusCode").should("equal", 200);
+			cy.window().should((win) => expect(win.cur_frm.doc.ut_status).to.eq("Approved"));
+		});
+	});
+});
+
 function isolatedWorkflow(fixture, name, field, active) {
 	const result = { state: "Approved", doc_status: "0", allow_edit: "All" };
 	if (field === "custom_empty_timesheet_workflow_state") {

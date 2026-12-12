@@ -27,6 +27,7 @@
   "column_break_67rx",
   "ut_approval_date",
   "ut_status",
+  "empty_timesheet_approval_eligible",
   "is_overdue",
   "reporting_period",
   "total_hours_to_work",
@@ -269,6 +270,14 @@
    "fieldname": "timesheet_details",
    "fieldtype": "HTML",
    "label": "Timesheet Details"
+  },
+  {
+   "fieldname": "empty_timesheet_approval_eligible",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "is_virtual": 1,
+   "label": "Eligible for Empty Timesheet Approval",
+   "read_only": 1
   }
  ],
  "grid_page_length": 50,

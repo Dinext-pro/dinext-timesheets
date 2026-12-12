@@ -52,6 +52,8 @@ module.exports = {
 				timesheetTeamLeadCleanup: () => run("cli_cleanup", "timesheet_team_lead_ui"),
 				nativeEmptyTimesheetSeed: () => run("cli_seed_native", "empty_timesheet_ui"),
 				nativeEmptyTimesheetCleanup: (name) => run("cli_cleanup", "empty_timesheet_ui", [name]),
+				emptyTimesheetScheduleSeed: (schedule) => run("seed", "empty_timesheet_ui", [0, schedule]),
+				emptyTimesheetScheduleCleanup: (name) => run("cleanup", "empty_timesheet_ui", [name]),
 			});
 		},
 		baseUrl: "http://localhost:8000",

@@ -187,7 +187,7 @@ describe("Personal votes on timesheet positions", { viewportWidth: 1280, viewpor
 		cy.contains(".ut-reject-reason", firstComment).should("be.visible");
 		capture("07-timesheet-after-first-personal-votes");
 
-		cy.get(".dinext-pending-approvers .dinext-workflow-help").should("be.visible").click({ scrollBehavior: false });
+		cy.get(".dinext-pending-approvers .dinext-workflow-help").click({ scrollBehavior: "center" });
 		const diagram = ".dinext-workflow-diagram-dialog:visible";
 		cy.get(diagram + " button.dinext-diagram-node[data-current='true']").first().click();
 		cy.get(diagram + " .dinext-diagram-details").should("contain", fixture.actor_name)

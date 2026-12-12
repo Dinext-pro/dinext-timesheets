@@ -8,6 +8,8 @@ from frappe.utils import getdate, nowdate
 
 from dinext_timesheets import workflow_approval
 from dinext_timesheets.dinext_timesheets.user_timesheet.events import journal, user_timesheet_position
+from dinext_timesheets.empty_timesheet_refresh import reconcile_empty_timesheets
+from dinext_timesheets.empty_timesheet_workflow import selected_workflow
 
 APPROVE = "Approve"
 RETURN = "Return to Editing"
@@ -79,13 +81,17 @@ class TestEmptyTimesheetApproval(FrappeTestCase):
 	def add_holiday(self):
 		self.calendar.append("holidays", {"holiday_date": NEXT_DAY, "description": "Weekend"})
 		self.calendar.save(ignore_permissions=True)
+		reconcile_empty_timesheets([self.sheet.name])
 
 	def leave(self, hours, status="Approved", start=NEXT_DAY):
-		frappe.get_doc({
+		leave = frappe.get_doc({
 			"doctype": "Application For Leave", "name": f"{self.marker}-{status}",
 			"lauser": self.worker, "status": status,
 			"alfrom_date": start, "alto_date": NEXT_DAY, "alfrom_hours": hours,
-		}).db_insert()
+		})
+		leave.db_insert()
+		reconcile_empty_timesheets([self.sheet.name])
+		return leave
 
 	def actions(self, actor):
 		frappe.set_user(actor)
@@ -137,6 +143,87 @@ class TestEmptyTimesheetApproval(FrappeTestCase):
 		self.assertEqual(self.sheet.total_hours_leave, 6)
 		self.assertEqual(self.sheet.total_hours_to_work, 0)
 
+	def test_zero_schedule_activates_workflow(self):
+		self.assertIsNone(selected_workflow(self.sheet))
+		with patch("dinext_timesheets.empty_timesheet_refresh.queue_refresh") as queue:
+			self.hours.hod_working_hours_table[0].wht_hours = 0
+			self.hours.save(ignore_permissions=True)
+		queue.assert_called_once_with([self.sheet.name])
+		reconcile_empty_timesheets([self.sheet.name])
+		self.sheet.reload()
+		self.assertIsNotNone(selected_workflow(self.sheet))
+		self.apply(self.worker)
+		self.assert_status("Approved")
+		self.assertEqual(self.sheet.total_hours_schedule, 0)
+
+	def test_zero_template_schedule_applies_without_a_dated_override(self):
+		self.hours.set("hod_working_hours_table", [])
+		self.hours.save(ignore_permissions=True)
+		self.template.hours_on_date = 0
+		self.template.save(ignore_permissions=True)
+		reconcile_empty_timesheets([self.sheet.name])
+		self.apply(self.worker)
+		self.assert_status("Approved")
+
+	def test_revoked_leave_blocks_a_vote_in_a_running_round(self):
+		from dinext_common.workflow_approval import engine
+
+		leave = self.leave(6)
+		self.sheet.reload()
+		workflow = selected_workflow(self.sheet)[1]
+		workflow.transitions[0].custom_parallel_approval_policy = "All"
+		workflow.save(ignore_permissions=True)
+		outcome = self.apply(self.worker)["results"][0]
+		self.assertFalse(outcome["transitioned"])
+		self.assert_status("Draft")
+
+		frappe.set_user("Administrator")
+		frappe.db.set_value("Application For Leave", leave.name, "status", "Rejected")
+		tasks = frappe.get_all("Workflow Task", filters={
+			"reference_name": self.sheet.name, "approver": self.lead, "status": "Working",
+		}, pluck="name")
+		self.assertEqual(len(tasks), 1)
+		frappe.set_user(self.lead)
+		with self.assertRaises(engine.WorkflowDomainRollbackError):
+			engine.cast_vote(tasks[0], action=APPROVE)
+		self.assert_status("Draft")
+		self.assertEqual(frappe.db.get_value("Workflow Task", tasks[0], "status"), "Working")
+
+	def test_workflow_guard_preserves_a_customer_condition_on_upgrade(self):
+		from dinext_common.workflow_approval.scenarios import service
+
+		from dinext_timesheets.empty_timesheet_workflow import approval_activation_condition
+		from dinext_timesheets.setup.empty_timesheet_workflows import definitions
+
+		values = next(definitions())
+		values["workflow_name"] = self.marker + "-customer"
+		values["transitions"][0]["custom_transition_uuid"] = frappe.generate_hash(length=32)
+		customer_condition = f"doc.timesheet_from == {self.worker!r} and doc.name != {self.sheet.name!r}"
+		values["custom_activation_condition"] = customer_condition
+		workflow = frappe.get_doc(values)
+		merged = approval_activation_condition(workflow)
+		self.assertIn(customer_condition, merged)
+		workflow.custom_activation_condition = merged
+		workflow.insert(ignore_permissions=True)
+		self.assertEqual(workflow.custom_activation_condition, merged)
+		self.assertIsNone(service._match_workflow(self.sheet, [workflow]))
+		self.add_holiday()
+		self.sheet.reload()
+		self.assertTrue(self.sheet.empty_timesheet_approval_eligible)
+		self.assertIsNone(service._match_workflow(self.sheet, [workflow]))
+
+	def test_migration_retires_a_prepared_ineligible_process(self):
+		from dinext_common.workflow_approval.scenarios import service
+
+		self.add_holiday()
+		process = service.active_process(self.sheet)
+		self.assertEqual(process.status, "Prepared")
+		frappe.db.delete("Holiday", {"parent": self.calendar.name, "holiday_date": NEXT_DAY})
+		with patch.dict(frappe.flags, in_migrate=True):
+			reconcile_empty_timesheets([self.sheet.name])
+		self.assertIsNone(service.active_process(self.sheet))
+		self.assert_status("Draft")
+
 	def test_leave_start_before_period_does_not_reduce_a_full_day_inside_it(self):
 		self.sheet.ts_valid_from = NEXT_DAY
 		self.sheet.save(ignore_permissions=True)
@@ -174,14 +261,14 @@ class TestEmptyTimesheetApproval(FrappeTestCase):
 		self.add_holiday()
 		frappe.db.set_value("Holiday List", self.calendar.name, "to_date", DAY)
 		self.assertEqual(self.actions(self.worker), [])
-		with self.assertRaises(frappe.ValidationError):
+		with self.assertRaises(frappe.PermissionError):
 			self.apply(self.worker)
 		self.assert_status("Draft")
 
 	def test_period_overlap_blocks_approval(self):
 		self.add_holiday()
 		self.make_timesheet()
-		with self.assertRaises(frappe.ValidationError):
+		with self.assertRaises(frappe.PermissionError):
 			self.apply(self.worker)
 		self.assert_status("Draft")
 

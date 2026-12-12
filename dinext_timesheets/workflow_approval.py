@@ -371,7 +371,7 @@ def _leave_period_filters(parent: object) -> dict:
 def approved_leave_for_period(parent: object) -> list:
 	return frappe.db.get_values(
 		"Application For Leave",
-		{**_leave_period_filters(parent), "status": POSITION_APPROVED},
+		{**_leave_period_filters(parent), "status": POSITION_APPROVED, "docstatus": ("!=", 2)},
 		["alfrom_date", "alto_date", "alfrom_hours", "alto_hours", "altype_of_leave"],
 		as_dict=True,
 		for_update=bool(getattr(getattr(parent, "flags", None), "for_update", False)),

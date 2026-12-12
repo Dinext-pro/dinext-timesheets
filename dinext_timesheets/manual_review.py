@@ -5,34 +5,18 @@ from frappe import _
 from frappe.utils.user import get_users_with_role
 
 from dinext_timesheets.dinext_timesheets.user_timesheet.permissions import can_reprocess_journal_entries
+from dinext_timesheets.empty_timesheet_refresh import queue_refresh, timesheets_affected_by_leave
 from dinext_timesheets.timesheet_status import APPROVED_TIMESHEET_STATUSES
 
 TIMESHEET = "User Timesheet"
 LEAVE_REVIEW = "Review this approved timesheet because approved leave changed."
 PROJECT_REVIEW = "Review this approved timesheet because a project was closed."
-LEAVE_FIELDS = ("lauser", "alfrom_date", "alto_date", "alfrom_hours", "alto_hours", "al_total_hours", "altype_of_leave")
 
 
 def review_changed_leave(doc, method=None):
-	previous = doc.get_doc_before_save()
-	approved = [row for row in (previous, doc) if row and row.status == "Approved" and row.docstatus != 2]
-	if not approved:
-		return
-	if len(approved) == 2 and all(previous.get(field) == doc.get(field) for field in LEAVE_FIELDS):
-		return
-	timesheets = set()
-	for row in approved:
-		if row.lauser and row.alfrom_date and row.alto_date:
-			timesheets.update(frappe.get_all(
-				TIMESHEET,
-				filters={
-					"timesheet_from": row.lauser,
-					"ts_valid_from": ("<=", row.alto_date),
-					"ts_valid_for": (">=", row.alfrom_date),
-				},
-				pluck="name",
-			))
+	timesheets = timesheets_affected_by_leave(doc)
 	_assign_reviews(timesheets, LEAVE_REVIEW)
+	queue_refresh(timesheets)
 
 
 def review_closed_project(doc, method=None):

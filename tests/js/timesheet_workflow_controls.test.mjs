@@ -81,7 +81,6 @@ function setup(status = "Pending Approval") {
 			workflowDiagramAvailable: () => true,
 			openWorkflowDiagram: () => { diagramOpened += 1; },
 			workflowTransitionLabel: ({ action }, text) => `<span data-workflow-style="success">${text ?? action}</span>`,
-			refreshWorkflowComments: async () => {},
 			paintPendingApprovers(_form, rows) { banner = rows.map((row) => row.approver_name); },
 			getPendingApproverNames: (rows) => rows.map((row) => row.approver_name),
 			workflowRequest: async (method) => method.endsWith("get_pending_approvers") ? approvalRows : [],
@@ -232,7 +231,12 @@ test("the dashboard starts independent reads together and discards results for a
 			? new Promise((resolve) => { answer = resolve; }) : Promise.resolve([]);
 	};
 	const loading = showTimesheetDashboard(frm);
-	assert.deepEqual(methods, ["get_pending_approvers", "get_deadline_state", "get_timesheet_rebuild_rounds"]);
+	assert.deepEqual(methods, [
+		"get_pending_approvers",
+		"get_deadline_state",
+		"get_timesheet_rebuild_rounds",
+		"get_workflow_comments",
+	]);
 	frm.doc.name = "UT-2";
 	answer(approvalRows);
 	await loading;

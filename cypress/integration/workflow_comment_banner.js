@@ -1,14 +1,29 @@
+import "../../../frappe/node_modules/cypress-real-events/support.js";
+
 Cypress.removeAllListeners("uncaught:exception");
 const helper = "dinext_timesheets.tests.required_pending_ui";
-const banner = ".form-message.orange.dinext-workflow-comments";
+const banner = ".form-message.dinext-workflow-comments";
+const remarks = ".ut-reject-reason";
 let fixture;
 
 function setComments(mode) {
+	cy.intercept("POST", "**/api/method/dinext_common.workflow_approval.api.get_workflow_comments")
+		.as("workflowRemarks");
 	cy.call(`${helper}.set_workflow_comments_cypress`, { mode });
 	cy.window().then((win) => win.cur_frm.reload_doc());
+	cy.wait("@workflowRemarks");
+	cy.window().then((win) => win.cur_frm._ut_load_promise);
 }
 
-context("Required Workflow comments on timesheet forms", () => {
+function positionCell(index) {
+	return cy.get(`[row-id="${fixture.positions[index]}"] [col-id="project_label"]`);
+}
+
+function hoverPosition(index) {
+	positionCell(index).realHover();
+}
+
+context("Workflow remarks on timesheet positions", () => {
 	before(() => {
 		cy.login();
 		cy.openDesk("/app");
@@ -28,29 +43,43 @@ context("Required Workflow comments on timesheet forms", () => {
 		cy.get(".dinext-pending-approvers").should("be.visible");
 	});
 
-	it("shows every position's comments when another approver chooses a transition without a comment", () => {
+	it("shows each comment on its own position only while hovered", () => {
 		setComments("mixed");
-		cy.get(banner).should("be.visible").and("contain", fixture.required).and("contain", fixture.mixed)
-			.and("contain", fixture.positions[0]).and("contain", fixture.positions[1]);
-		cy.get(`${banner} .dinext-workflow-comment-row`).should("have.length", 4);
-		cy.get(banner).scrollIntoView();
-		cy.screenshot("timesheet-workflow-comments", { capture: "viewport" });
+		cy.get(banner, { timeout: 5000 }).should("not.exist");
+		cy.get(remarks).should("not.exist");
+
+		hoverPosition(0);
+		cy.get(remarks).should("be.visible")
+			.and("contain.text", `${fixture.required}: Correct the dates`)
+			.and("contain.text", `${fixture.mixed}: Attach the details`)
+			.and("not.contain.text", "Confirm the total hours");
+
+		cy.get(".dinext-pending-approvers").realHover();
+		cy.get(remarks).should("not.exist");
+
+		hoverPosition(1);
+		cy.get(remarks).should("have.length", 1)
+			.and("contain.text", `${fixture.required}: Confirm the total hours`)
+			.and("not.contain.text", "Correct the dates");
+		cy.get(".dinext-pending-approvers").realHover();
+		cy.get(remarks).should("not.exist");
 	});
 
 	it("clears comments superseded by newer rounds without removing pending approvers", () => {
 		setComments("multiple");
-		cy.get(banner).should("be.visible");
+		hoverPosition(0);
+		cy.get(remarks).should("contain.text", "Correct the dates");
 		setComments("later");
-		cy.get(banner).should("not.exist");
+		hoverPosition(0);
+		cy.get(remarks).should("not.exist");
 		cy.get(".dinext-pending-approvers").should("be.visible");
 	});
 
-	it("preserves comments, pending, overdue and unrelated messages during repeated refresh", () => {
+	it("keeps overdue and other messages during repeated refresh in both themes", () => {
 		cy.intercept("POST", "**/api/method/dinext_timesheets.deadlines.get_deadline_state", {
 			body: { message: { overdue: true, deadline: "2026-10-01" } },
 		});
 		setComments("multiple");
-		cy.get(banner).should("be.visible");
 		cy.window().then(async (win) => {
 			win.cur_frm.dashboard.add_comment("Other timesheet message", "orange", true);
 			await win.UserTimesheet.showTimesheetDashboard(win.cur_frm);
@@ -58,10 +87,14 @@ context("Required Workflow comments on timesheet forms", () => {
 		});
 		for (const theme of ["dark", "light"]) {
 			cy.window().then((win) => win.frappe.ui.set_theme(theme));
-			cy.get(banner).should("have.length", 1).and("be.visible");
+			cy.get(banner).should("not.exist");
 			cy.get(".dinext-pending-approvers").should("have.length", 1).and("be.visible");
 			cy.get(".dinext-timesheet-deadline").should("have.length", 1).and("be.visible");
 			cy.contains(".form-message.orange", "Other timesheet message").should("be.visible");
+			hoverPosition(0);
+			cy.get(remarks).should("be.visible").and("contain.text", "Correct the dates");
+			cy.get(".dinext-pending-approvers").realHover();
+			cy.get(remarks).should("not.exist");
 		}
 	});
 });

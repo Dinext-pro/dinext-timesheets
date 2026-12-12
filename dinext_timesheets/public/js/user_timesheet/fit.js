@@ -62,7 +62,7 @@ function visibleBodyRowCount(frm) {
 	for (const row of frm?.ut?.rows || []) {
 		if (row?.rowType === "reject_reason") {
 			if (hover && hover === String(row.parent_id)) {
-				n += 1;
+				n += row.remarks.length;
 			}
 			continue;
 		}

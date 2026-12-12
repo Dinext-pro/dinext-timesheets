@@ -61,20 +61,23 @@ export function rejectReasonRowId(positionId) {
 	return `ut_reject_${positionId}`;
 }
 
-/** Prod V10: `.reject-tooltip` sits under the rejected row, full width. */
-export function rejectReasonRow(positionRow) {
+export function positionRemarks(row, workflowComments) {
+	return workflowComments?.get(row.id) || (row.reject_reason ? [row.reject_reason] : []);
+}
+
+function rejectReasonRow(positionRow, remarks) {
 	return {
 		id: rejectReasonRowId(positionRow.id),
 		rowType: "reject_reason",
 		isNew: false,
 		project: "",
-		project_label: positionRow.reject_reason,
+		project_label: remarks.join("\n"),
 		document_type: "",
 		document_name: "",
 		document_label: "",
 		project_role: "",
 		status: "",
-		reject_reason: positionRow.reject_reason,
+		remarks,
 		parent_id: positionRow.id,
 		total: "",
 	};
@@ -126,7 +129,7 @@ function leaveToRow(frm, leave) {
  * Glue the reason row under its parent after reorder/delete.
  * Only the hovered parent keeps a reason row — AG clamps height 0 to 1px.
  */
-export function attachRejectReasonRows(rows, hoverParent = "") {
+export function attachRejectReasonRows(rows, hoverParent = "", workflowComments) {
 	if (!Array.isArray(rows)) {
 		return [];
 	}
@@ -143,14 +146,11 @@ export function attachRejectReasonRows(rows, hoverParent = "") {
 	const out = [];
 	for (const row of rest) {
 		out.push(row);
-		if (
-			hover &&
-			hover === String(row.id) &&
-			row?.rowType === "position" &&
-			row.status === "Rejected" &&
-			row.reject_reason
-		) {
-			out.push(reasons.get(String(row.id)) || rejectReasonRow(row));
+		if (hover && hover === String(row.id) && row.rowType === "position") {
+			const remarks = positionRemarks(row, workflowComments);
+			if (remarks.length) {
+				out.push(reasons.get(hover) || rejectReasonRow(row, remarks));
+			}
 		}
 	}
 	return out;
@@ -169,5 +169,5 @@ export function buildRows(frm) {
 			rows.push(leaveToRow(frm, leave));
 		}
 	}
-	return attachRejectReasonRows(rows, frm.ut?._rejectHoverParent);
+	return attachRejectReasonRows(rows, frm.ut?._rejectHoverParent, frm.ut?.workflowComments);
 }

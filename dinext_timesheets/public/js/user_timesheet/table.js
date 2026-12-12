@@ -37,7 +37,7 @@ import {
 	fitTimesheetTable,
 	scheduleFitTimesheetTable,
 } from "./fit.js";
-import { attachRejectReasonRows } from "./rows.js";
+import { attachRejectReasonRows, positionRemarks } from "./rows.js";
 
 
 const FS_SHELL_CLASS = "user-timesheet-shell--fullscreen";
@@ -58,7 +58,11 @@ function setRejectHover(frm, parentId) {
 		return;
 	}
 	frm.ut._rejectHoverParent = next;
-	const rows = attachRejectReasonRows(frm.ut.rows || [], next);
+	refreshRejectHoverRows(frm, frm.ut.rows);
+}
+
+function refreshRejectHoverRows(frm, sourceRows) {
+	const rows = attachRejectReasonRows(sourceRows, rejectHoverParent(frm), frm.ut.workflowComments);
 	frm.ut.rows = rows;
 	if (frm.ut.table?.refresh) {
 		frm.ut.table.refresh(rows);
@@ -69,29 +73,44 @@ function setRejectHover(frm, parentId) {
 	fitTimesheetTable(frm);
 }
 
-function rejectHoverIdFromRow(row) {
+export function setPositionWorkflowComments(frm, comments) {
+	if (!frm.ut?.table) return;
+
+	const byPosition = new Map();
+	for (const { reference_name, author_name, author, comment } of comments || []) {
+		const remarks = byPosition.get(reference_name) || [];
+		remarks.push(`${author_name || author}: ${comment}`);
+		byPosition.set(reference_name, remarks);
+	}
+	frm.ut.workflowComments = byPosition;
+	if (rejectHoverParent(frm)) {
+		refreshRejectHoverRows(frm, frm.ut.rows.filter((row) => !isRejectReasonRow(row)));
+	}
+}
+
+function rejectHoverIdFromRow(frm, row) {
 	if (row?.rowType === "reject_reason") {
 		return row.parent_id || "";
 	}
-	if (row?.rowType === "position" && row.status === "Rejected" && row.reject_reason) {
+	if (row?.rowType === "position" && positionRemarks(row, frm.ut?.workflowComments).length) {
 		return row.id;
 	}
 	return "";
 }
 
-function isRejectHoverDom(el) {
+function isRejectHoverDom(frm, el) {
 	const row = el?.closest?.(".ag-row");
 	if (!row) {
 		return false;
 	}
 	return (
-		row.classList.contains("ut-rejected-row") ||
+		row.getAttribute("row-id") === rejectHoverParent(frm) ||
 		row.classList.contains("ut-reject-reason-row")
 	);
 }
 
 function handleRejectRowHover(frm, event) {
-	const id = rejectHoverIdFromRow(event?.data);
+	const id = rejectHoverIdFromRow(frm, event?.data);
 	if (id) {
 		if (frm.ut?._rejectHoverClose) {
 			clearTimeout(frm.ut._rejectHoverClose);
@@ -104,7 +123,7 @@ function handleRejectRowHover(frm, event) {
 }
 
 function handleRejectRowLeave(frm, event) {
-	if (isRejectHoverDom(event?.event?.relatedTarget)) {
+	if (isRejectHoverDom(frm, event?.event?.relatedTarget)) {
 		return;
 	}
 	if (!frm.ut) {
@@ -154,7 +173,9 @@ function getTimesheetRowHeight(frm) {
 	return function (params) {
 		const row = params?.data;
 		if (row?.rowType === "reject_reason") {
-			return rejectHoverParent(frm) === String(row.parent_id) ? REJECT_ROW_H : 0;
+			return rejectHoverParent(frm) === String(row.parent_id)
+				? row.remarks.length * REJECT_ROW_H
+				: 0;
 		}
 		return REJECT_ROW_H;
 	};
@@ -167,7 +188,12 @@ function isFullWidthRejectRow(params) {
 function renderRejectReasonRow(params) {
 	const el = document.createElement("div");
 	el.className = "ut-reject-reason";
-	el.textContent = params?.data?.reject_reason || "";
+	for (const remark of params.data?.remarks || []) {
+		const line = document.createElement("div");
+		line.textContent = remark;
+		line.title = remark;
+		el.append(line);
+	}
 	return el;
 }
 

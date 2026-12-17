@@ -10,8 +10,6 @@ from pathlib import Path
 
 import frappe
 
-from dinext_timesheets.setup.dinext_hub import register_dinext_hub_items
-
 OWNED_PROJECT_TEAM_FIELDS = (
 	"pt_worker",
 	"allow_approval",
@@ -68,7 +66,6 @@ def after_install() -> None:
 	from dinext_timesheets.submission_discipline import ensure_submission_tracking
 	ensure_submission_tracking()
 	detach_owned_project_team_fields()
-	register_dinext_hub_items()
 
 
 def after_migrate() -> None:
@@ -81,7 +78,6 @@ def after_migrate() -> None:
 		run as disable_cutover_scripts,
 	)
 
-	register_dinext_hub_items()
 	# Fixtures still ship enabled=1 CS/SS; without this, migrate re-enables
 	# V10 / UT_Accept_WF / Set Timesheet Status and form RPC goes bare again.
 	disable_cutover_scripts()

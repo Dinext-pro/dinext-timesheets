@@ -493,3 +493,5 @@ workflow_approval_number_card_state_fields = {
     "Application For Leave": "status",
     "User Timesheet Position": "status",
 }
+
+dinext_dashboard_providers = ["dinext_timesheets.dashboard.provide"]

@@ -4,7 +4,6 @@ from collections import Counter, defaultdict
 from datetime import date
 
 import frappe
-from dinext_common.portal.cabinets import data, widgets
 from frappe import _
 from frappe.utils import cint, get_first_day, get_last_day, getdate
 from frappe.utils.caching import request_cache
@@ -14,6 +13,14 @@ from dinext_timesheets.timesheet_status import (
 	PARENT_STATUSES,
 	UT_STATUS_FROM_RUSSIAN,
 )
+
+try:
+	from dinext_common.portal.cabinets import data, widgets
+except ModuleNotFoundError as error:
+	if error.name not in {"dinext_common.portal", "dinext_common.portal.cabinets"}:
+		raise
+	# The dashboard provider omits cabinet widgets on these versions.
+	data = widgets = None
 
 SHEET = "User Timesheet"
 PLAN = "Worker Utilization Table"

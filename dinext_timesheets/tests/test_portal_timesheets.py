@@ -5,7 +5,6 @@ from datetime import date
 from unittest.mock import Mock, patch
 
 import frappe
-from dinext_common.portal.cabinets import registry
 
 from dinext_timesheets import dashboard
 from dinext_timesheets import portal_timesheets as portal
@@ -86,15 +85,25 @@ class TestCabinetTotals(unittest.TestCase):
 		self.assertIsNone(portal.effective_plan([(JAN, None, None)], JAN))
 
 	def test_provider_preserves_hub_and_adds_separate_options(self):
-		with patch.object(registry, "INSIGHTS_VERSION", 0, create=True):
+		if portal.data is None:
 			self.assertEqual(dashboard.provide()["sources"]["Dinext"]["items"], dashboard.CARDS)
 			self.assertNotIn("patches", dashboard.provide())
-		with (
-			patch.object(registry, "INSIGHTS_VERSION", 1, create=True),
-			patch.object(registry, "_", side_effect=lambda text: text),
-			patch.object(frappe, "_", side_effect=lambda text, **kwargs: text),
-		):
-			provider = dashboard.provide()
+			registry = Mock(CABINET="My Cabinet", TEAM="My Team")
+			registry.field.side_effect = lambda name, *a, **kw: {"fieldname": name}
+			with patch.object(frappe, "_", side_effect=lambda text, **kwargs: text):
+				provider = dashboard.cabinet_widgets(registry)
+		else:
+			from dinext_common.portal.cabinets import registry
+
+			with patch.object(registry, "INSIGHTS_VERSION", 0, create=True):
+				self.assertEqual(dashboard.provide()["sources"]["Dinext"]["items"], dashboard.CARDS)
+				self.assertNotIn("patches", dashboard.provide())
+			with (
+				patch.object(registry, "INSIGHTS_VERSION", 1, create=True),
+				patch.object(registry, "_", side_effect=lambda text: text),
+				patch.object(frappe, "_", side_effect=lambda text, **kwargs: text),
+			):
+				provider = dashboard.provide()
 		self.assertEqual(
 			{p["id"] for p in provider["patches"]},
 			{"cabinet-utilization", "team-utilization", "cabinet-time", "team-time"},
@@ -115,7 +124,8 @@ class TestCabinetScope(unittest.TestCase):
 		self.db = Mock(session=frappe._dict(user="member"))
 		self.db.has_permission.return_value = True
 		self.db.db.exists.return_value = True
-		self.data = Mock(item_limit=portal.data.item_limit)
+		self.data = Mock()
+		self.data.item_limit.side_effect = lambda options, default: options.get("items", default)
 		self.data.read.side_effect = lambda *args, **kwargs: self.rows
 		self.data.employee_photos.return_value = {"E1": "/files/m.png"}
 		self.widgets = Mock()

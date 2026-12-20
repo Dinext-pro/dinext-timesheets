@@ -74,7 +74,10 @@ def cabinet_widgets(registry):
 			"category": _("My Timesheets"),
 			"label": label,
 			"load": "dinext_timesheets.portal_timesheets." + loader,
-			"asset": "dinext-portal-timesheets.bundle.js",
+			"asset": [
+				"dinext-portal-timesheets.bundle.js",
+				"dinext-portal-timesheets.bundle.css",
+			],
 			"fields": [month, option, *common],
 		}
 		patches.append(

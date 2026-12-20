@@ -38,6 +38,10 @@ def _permissions(key, prefix):
 				script=f"conditions = {condition!r}",
 				idx=frappe.db.count("DocType Permission Condition", {"parent": parent}) + 1,
 			).db_insert()
+
+
+def _clear_permission_cache():
+	for doctype in ("Worker", SHEET):
 		frappe.clear_cache(doctype=doctype)
 	frappe.cache.delete_value("doctype_permission_map")
 
@@ -56,6 +60,8 @@ def seed():
 		frappe.db.set_value("Employee", {"user_id": peer}, "reports_to", own)
 		first = get_first_day(getdate())
 		prev = get_first_day(first, d_months=-1)
+		earliest = get_first_day(first, d_months=-3)
+		history = get_first_day(first, d_months=-2)
 
 		def insert(doctype, suffix, **fields):
 			# Use saved snapshots to test approval and arithmetic without posting journal entries,
@@ -65,8 +71,8 @@ def seed():
 			return name
 
 		for user, suffix, rate in ((fixture["employee"], "A", 75), (peer, "B", 50)):
-			worker = insert("Worker", suffix, wuser=user, wfullname=prefix + suffix, wvalid_from=prev)
-			for index, (day, pct) in enumerate(((prev, 0), (first, rate)), 1):
+			worker = insert("Worker", suffix, wuser=user, wfullname=prefix + suffix, wvalid_from=earliest)
+			for index, (day, pct) in enumerate(((earliest, 60), (prev, 0), (first, rate)), 1):
 				insert(
 					PLAN,
 					f"{suffix}-{index}",
@@ -96,11 +102,14 @@ def seed():
 		fixture["sheet"] = timesheet(fixture["employee"], "own", first, 40, 30, 35)
 		timesheet(fixture["employee"], "pending", add_days(first, 7), 20, 15, 10, PARENT_PENDING)
 		timesheet(fixture["employee"], "previous", prev, 20, 0, 5, PARENT_PENDING)
+		timesheet(fixture["employee"], "zero", earliest, 20, 12, 0)
+		timesheet(fixture["employee"], "history", history, 40, 24, 27.3)
 		timesheet(peer, "indirect", first, 10, 5, 3)
 		timesheet(fixture["lead"], "manager", first, 200, 180, 190)
+		frappe.db.commit()
+		_clear_permission_cache()
 		for user in (fixture["employee"], fixture["lead"]):
 			frappe.clear_cache(user=user)
-		frappe.db.commit()
 		return fixture
 	except Exception:
 		frappe.db.rollback()
@@ -115,6 +124,6 @@ def cleanup(key):
 	for doctype in (SHEET, PLAN, "Worker"):
 		frappe.db.delete(doctype, {"name": ["like", f"CabinetTS-{key}-%"]})
 	frappe.db.delete("DocType Permission Condition", {"role": f"Cabinet access {key}"})
-	for doctype in (SHEET, "Worker"):
-		frappe.clear_cache(doctype=doctype)
-	return portal_cabinet_ui.cleanup(key)
+	result = portal_cabinet_ui.cleanup(key)
+	_clear_permission_cache()
+	return result

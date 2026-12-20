@@ -75,14 +75,24 @@ function workingTime(parent, data) {
 function trend(parent, items, change) {
 	if (!items?.length || items.length < 2) return;
 	const values = items.map((item) => item.actual);
-	const graph = values.filter(Number.isFinite).length > 1 && spark(parent, values);
+	const graph = values.filter(Number.isFinite).length > 1
+		? spark(el(parent, "div", "", "timesheet-utilization-chart"), values)
+		: null;
 	const group = el(parent, "details", "", "dx-meta");
 	el(group, "summary", __("Utilization over {0} months", [items.length]));
 	items.forEach((point, index) => {
 		const line = el(group, "div", "", "dx-line flex-wrap");
 		const month = monthName(point.month);
-		const title = __("Actual {0} · Plan {1}", [percent(point.actual), percent(point.plan)]);
-		if (graph) graph.children[index].title = month + " · " + title;
+		const actual = percent(point.actual);
+		const title = __("Actual {0} · Plan {1}", [actual, percent(point.plan)]);
+		if (graph) {
+			const column = graph.children[index];
+			column.title = month + " · " + title;
+			const label = el(column, "strong", actual, "timesheet-utilization-value");
+			const fill = Number.parseFloat(column.style.getPropertyValue("--size")) || 0;
+			// Keep the full line of text above bars with less than half the chart height.
+			label.classList.toggle("above-bar", fill < 50);
+		}
 		button(line, month, () => change({ month: point.month }), "btn btn-link btn-xs");
 		el(line, "span", title);
 	});

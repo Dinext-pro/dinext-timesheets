@@ -11,6 +11,32 @@ describe("Portal timesheet widgets", () => {
 		if (fixture) cy.task("portalTimesheetsCleanup", fixture.key);
 	});
 
+	it("shows actual utilization directly on the monthly bars", () => {
+		cy.login(fixture.employee, fixture.password);
+		cy.viewport(320, 844);
+		cy.openDesk("/app/my-cabinet");
+
+		const chart = widget("cabinet-utilization") + " .timesheet-utilization-chart";
+		cy.get(chart).find(".timesheet-utilization-value").should(($labels) => {
+			const doc = $labels[0].ownerDocument;
+			const formatPercent = (value) => doc.defaultView.format_number(value, null, 2) + "%";
+			const current = formatPercent(87.5);
+			expect(Array.from($labels, (label) => label.textContent)).to.deep.equal([
+				"—", "—", "0%", formatPercent(68.25), "—", current,
+			]);
+			const latest = $labels[$labels.length - 1];
+			expect(latest.parentElement.title).to.include(doc.defaultView.__("Actual {0} · Plan {1}", [current, "75%"]));
+			expect(latest.getBoundingClientRect().width).to.be.at.most(latest.parentElement.clientWidth);
+			expect(latest.getBoundingClientRect().top).to.be.at.least(latest.parentElement.getBoundingClientRect().top);
+			const zero = $labels[2];
+			expect(zero.getBoundingClientRect().bottom).to.be.at.most(zero.parentElement.getBoundingClientRect().top);
+			for (const label of $labels) {
+				expect(doc.defaultView.getComputedStyle(label).backgroundColor)
+					.to.equal("rgba(0, 0, 0, 0)");
+			}
+		});
+	});
+
 	it("compares approved timesheets, shows coverage and opens the source list", () => {
 		cy.login(fixture.lead, fixture.password);
 		cy.openDesk("/app/my-team");

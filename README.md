@@ -108,6 +108,18 @@ The site update sequence (frontend build → `bench build` → `clear-cache`) is
 4. Create **Application For Leave** with type, dates and **User Projects**, then use AFL Workflow.
 5. Open timesheet, contractor, utilization and statistics reports from the workspace.
 
+### Utilization and working hours in the Portal
+
+Open **My Cabinet** for your figures or **My Team** for the direct and indirect reports you can access. The widgets require a version of Dinext Common with cabinet insights. They respect list and document permissions for employees, workers and timesheets. The working hours widget is available independently of the Worker utilization table.
+
+Use the arrows to change the month. The start date assigns the entire timesheet to one month, even if it ends in the next one. The hours widget compares recorded hours with required hours across all visible statuses or the status selected in the Dashboard editor. Expand a team member to see their timesheets and open a source document.
+
+Utilization uses approved timesheets with a valid Worker and an effective utilization plan on the start date. Each timesheet stores the result of schedule and plan changes. The widget sums `utilization_hours_plan`, `total_hours_utilized` and `total_hours_to_work` over the same complete records. Plan and actual percentages use the total required hours. Variance is actual minus plan in percentage points. Fulfillment divides actual hours by planned hours. A zero plan is valid. A zero denominator leaves the ratio undefined.
+
+Before approval, the widget shows the active Worker percentage for today or the last day of the selected month. Team coverage counts people with approved timesheets and identifies how many contributed to the comparison. Missing months remain gaps in the chart.
+
+Each widget has its own starting month, chart, details, number of visible rows and links. Leave the month empty to follow the current month. Utilization history defaults to six months and supports one to twelve months. Saved personal and shared Dashboard settings take precedence over the defaults.
+
 ### Typical automations (server scripts)
 
 | Script or method | Purpose |

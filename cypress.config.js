@@ -38,6 +38,8 @@ module.exports = {
 					process.stdout.write(`DEADLINE: ${message}\n`);
 					return null;
 				},
+				portalTimesheetsSeed: () => run("seed", "portal_timesheets_ui"),
+				portalTimesheetsCleanup: (key) => run("cleanup", "portal_timesheets_ui", [key]),
 				numberCardsSeed: () => run("cli_seed"),
 				numberCardsCleanup: () => run("cli_cleanup"),
 				numberCardsReopen: () => run("cli_reopen"),

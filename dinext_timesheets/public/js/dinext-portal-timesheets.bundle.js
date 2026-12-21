@@ -72,6 +72,13 @@ function workingTime(parent, data) {
 	}
 }
 
+const utilizationColors = {
+	met: "var(--green-500, #2f9e44)",
+	near: "var(--yellow-500, #e5a900)",
+	below: "var(--orange-500, #e87922)",
+	unknown: "var(--gray-400, #9ca3af)",
+};
+
 function utilizationBand({ actual, plan }, tolerance) {
 	if (!Number.isFinite(actual) || !Number.isFinite(plan)) {
 		return { kind: "unknown", label: __("No comparable utilization") };
@@ -101,6 +108,7 @@ function trend(parent, items, tolerance, change) {
 		if (graph) {
 			const column = graph.children[index];
 			column.classList.add("timesheet-utilization-" + kind);
+			column.style.backgroundColor = utilizationColors[kind];
 			column.title = month + " · " + title;
 			const label = el(column, "strong", actual, "timesheet-utilization-value");
 			const fill = Number.parseFloat(column.style.getPropertyValue("--size")) || 0;

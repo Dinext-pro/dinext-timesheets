@@ -11,18 +11,24 @@ describe("Portal timesheet widgets", () => {
 		if (fixture) cy.task("portalTimesheetsCleanup", fixture.key);
 	});
 
-	it("shows actual utilization directly on the monthly bars", () => {
+	it("colors monthly bars by the plan and keeps their actual values readable", () => {
 		cy.login(fixture.employee, fixture.password);
 		cy.viewport(320, 844);
 		cy.openDesk("/app/my-cabinet");
 
 		const chart = widget("cabinet-utilization") + " .timesheet-utilization-chart";
+		cy.get(chart).find(".dx-spark > span").should(($bars) => {
+			expect($bars[1].classList.contains("timesheet-utilization-unknown")).to.equal(true);
+			expect($bars[2].classList.contains("timesheet-utilization-below")).to.equal(true);
+			expect($bars[3].classList.contains("timesheet-utilization-near")).to.equal(true);
+			expect($bars[5].classList.contains("timesheet-utilization-met")).to.equal(true);
+		});
 		cy.get(chart).find(".timesheet-utilization-value").should(($labels) => {
 			const doc = $labels[0].ownerDocument;
 			const formatPercent = (value) => doc.defaultView.format_number(value, null, 2) + "%";
 			const current = formatPercent(87.5);
 			expect(Array.from($labels, (label) => label.textContent)).to.deep.equal([
-				"—", "—", "0%", formatPercent(68.25), "—", current,
+				"—", "—", "0%", formatPercent(55), "—", current,
 			]);
 			const latest = $labels[$labels.length - 1];
 			expect(latest.parentElement.title).to.include(doc.defaultView.__("Actual {0} · Plan {1}", [current, "75%"]));
@@ -52,6 +58,9 @@ describe("Portal timesheet widgets", () => {
 			expect(hours).to.include({ norm: 70, worked: 70 });
 		});
 		cy.get(widget("team-utilization")).should("contain.text", "76%").and("contain.text", "План 70%");
+	const columns = widget("team-utilization") + " .timesheet-utilization-chart .dx-spark > span";
+	cy.get(columns).eq(3).should("have.class", "timesheet-utilization-near");
+	cy.get(columns).last().should("have.class", "timesheet-utilization-met");
 		cy.get(widget("team-utilization")).contains("summary", "Елена Морозова").click();
 		cy.get(widget("team-utilization")).should("contain.text", "На согласовании");
 		cy.get(widget("team-utilization")).find(".portal-employee-avatar").should("have.length", 3);

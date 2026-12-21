@@ -11,6 +11,22 @@
 			align-items: flex-end;
 			justify-content: center;
 			min-inline-size: max-content;
+
+			&.timesheet-utilization-met {
+				background: var(--green-500, #2f9e44);
+			}
+
+			&.timesheet-utilization-near {
+				background: var(--yellow-500, #e5a900);
+			}
+
+			&.timesheet-utilization-below {
+				background: var(--orange-500, #e87922);
+			}
+
+			&.timesheet-utilization-unknown {
+				background: var(--gray-400, #9ca3af);
+			}
 		}
 	}
 

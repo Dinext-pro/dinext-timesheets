@@ -34,7 +34,10 @@ def cabinet_widgets(registry):
 	from dinext_timesheets.timesheet_status import PARENT_STATUSES
 
 	month = registry.field("month", "Month (leave blank for current month)", "Date")
-	trend = registry.field("months", "Trend length in months (1-12)", "Int", default=6)
+	trend = [
+		registry.field("months", "Trend length in months (1-12)", "Int", default=6),
+		registry.field("utilization_shortfall", "Allowed utilization shortfall (pp)", "Float", default=5),
+	]
 	status = registry.field(
 		"status",
 		"Timesheet Status",
@@ -52,7 +55,7 @@ def cabinet_widgets(registry):
 	]
 	types = {}
 	patches = []
-	for page, key, loader, label, option, x, y, w, h in (
+	for page, key, loader, label, options, x, y, w, h in (
 		(
 			registry.CABINET,
 			"cabinet-utilization",
@@ -64,9 +67,9 @@ def cabinet_widgets(registry):
 			4,
 			8,
 		),
-		(registry.CABINET, "cabinet-time", "personal_time", _("My working hours"), status, 8, 20, 4, 8),
+		(registry.CABINET, "cabinet-time", "personal_time", _("My working hours"), [status], 8, 20, 4, 8),
 		(registry.TEAM, "team-utilization", "team_utilization", _("Team utilization"), trend, 0, 14, 8, 10),
-		(registry.TEAM, "team-time", "team_time", _("Team working hours"), status, 8, 24, 4, 12),
+		(registry.TEAM, "team-time", "team_time", _("Team working hours"), [status], 8, 24, 4, 12),
 	):
 		kind = "timesheets_" + loader
 		types[kind] = {
@@ -78,7 +81,7 @@ def cabinet_widgets(registry):
 				"dinext-portal-timesheets.bundle.js",
 				"dinext-portal-timesheets.bundle.css",
 			],
-			"fields": [month, option, *common],
+			"fields": [month, *options, *common],
 		}
 		patches.append(
 			{

@@ -170,6 +170,14 @@ def _percentage(amount, base):
 	return round(100 * amount / base, 2) if base else None
 
 
+def _utilization_shortfall(value):
+	try:
+		shortfall = float(value)
+	except (TypeError, ValueError):
+		return 5
+	return shortfall if 0 <= shortfall <= 100 else 5
+
+
 def utilization_totals(rows, plans):
 	"""Keep the same approved records in all three sums, including a genuine zero plan."""
 	comparable = [
@@ -309,6 +317,7 @@ def _load(workspace, options, *, team, utilization):
 		if chart:
 			months = min(12, max(1, cint(options.get("months")) or 6))
 			result["trend"] = _trend(viewer, users, first, months, rows, plans)
+			result["utilization_shortfall"] = _utilization_shortfall(options.get("utilization_shortfall"))
 	else:
 		result.update(_working_hours(rows))
 	if cint(options.get("show_details", 1)):

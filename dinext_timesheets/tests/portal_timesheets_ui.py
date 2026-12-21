@@ -103,7 +103,7 @@ def seed():
 		timesheet(fixture["employee"], "pending", add_days(first, 7), 20, 15, 10, PARENT_PENDING)
 		timesheet(fixture["employee"], "previous", prev, 20, 0, 5, PARENT_PENDING)
 		timesheet(fixture["employee"], "zero", earliest, 20, 12, 0)
-		timesheet(fixture["employee"], "history", history, 40, 24, 27.3)
+		timesheet(fixture["employee"], "history", history, 40, 24, 22)
 		timesheet(peer, "indirect", first, 10, 5, 3)
 		timesheet(fixture["lead"], "manager", first, 200, 180, 190)
 		frappe.db.commit()

@@ -38,6 +38,12 @@ def sheet(name, user="member", day=JAN, status=PARENT_APPROVED, norm=40, plan=30
 
 
 class TestCabinetTotals(unittest.TestCase):
+	def test_shortfall_option_accepts_zero_and_fractional_points(self):
+		self.assertEqual(portal._utilization_shortfall(0), 0)
+		self.assertEqual(portal._utilization_shortfall("2.5"), 2.5)
+		for value in (None, "", "bad", -1, 101, "NaN"):
+			self.assertEqual(portal._utilization_shortfall(value), 5)
+
 	def test_weighted_approved_hours_use_matching_rows(self):
 		rows = [
 			sheet("S1"),
@@ -115,6 +121,7 @@ class TestCabinetTotals(unittest.TestCase):
 			fields = {field["fieldname"] for field in kind["fields"]}
 			self.assertTrue({"month", "show_details", "items", "show_links", "show_chart"} <= fields)
 			self.assertIn("months" if row["id"].endswith("utilization") else "status", fields)
+			self.assertEqual("utilization_shortfall" in fields, row["id"].endswith("utilization"))
 
 
 class TestCabinetScope(unittest.TestCase):

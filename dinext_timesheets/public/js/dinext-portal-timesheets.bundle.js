@@ -72,7 +72,26 @@ function workingTime(parent, data) {
 	}
 }
 
-function trend(parent, items, change) {
+const utilizationColors = {
+	met: "var(--green-500, #2f9e44)",
+	near: "var(--yellow-500, #e5a900)",
+	below: "var(--orange-500, #e87922)",
+	unknown: "var(--gray-400, #9ca3af)",
+};
+
+function utilizationBand({ actual, plan }, tolerance) {
+	if (!Number.isFinite(actual) || !Number.isFinite(plan)) {
+		return { kind: "unknown", label: __("No comparable utilization") };
+	}
+	if (actual >= plan) return { kind: "met", label: __("Utilization plan met") };
+	const shortfall = Math.round((plan - actual) * 100) / 100;
+	if (shortfall <= tolerance) {
+		return { kind: "near", label: __("Utilization within allowed shortfall") };
+	}
+	return { kind: "below", label: __("Utilization below allowed shortfall") };
+}
+
+function trend(parent, items, tolerance, change) {
 	if (!items?.length || items.length < 2) return;
 	const values = items.map((item) => item.actual);
 	const graph = values.filter(Number.isFinite).length > 1
@@ -84,9 +103,12 @@ function trend(parent, items, change) {
 		const line = el(group, "div", "", "dx-line flex-wrap");
 		const month = monthName(point.month);
 		const actual = percent(point.actual);
-		const title = __("Actual {0} · Plan {1}", [actual, percent(point.plan)]);
+		const { kind, label: bandLabel } = utilizationBand(point, tolerance);
+		const title = __("Actual {0} · Plan {1}", [actual, percent(point.plan)]) + " · " + bandLabel;
 		if (graph) {
 			const column = graph.children[index];
+			column.classList.add("timesheet-utilization-" + kind);
+			column.style.backgroundColor = utilizationColors[kind];
 			column.title = month + " · " + title;
 			const label = el(column, "strong", actual, "timesheet-utilization-value");
 			const fill = Number.parseFloat(column.style.getPropertyValue("--size")) || 0;
@@ -163,7 +185,7 @@ function render(parent, data, change) {
 	if (data.statuses.length) {
 		el(parent, "div", data.statuses.map(({ label, count }) => label + " × " + count).join(" · "), "dx-meta");
 	}
-	trend(parent, data.trend, change);
+	trend(parent, data.trend, data.utilization_shortfall, change);
 	details(parent, data, isUtilization);
 	if (data.list) link(parent, data.list);
 }

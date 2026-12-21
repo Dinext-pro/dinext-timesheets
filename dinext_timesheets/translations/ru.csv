@@ -367,3 +367,8 @@ Review how the activation condition and selection order interact with {0}.,Пр�
 "More rows ({0})","Ещё строки ({0})",""
 "Approved timesheets for {0} of {1} people","Есть согласованные табели у {0} из {1} сотрудников",""
 "People included in comparison · {0}","Сотрудников в расчёте · {0}",""
+Allowed utilization shortfall (pp),Допустимое отставание по утилизации (п. п.)
+No comparable utilization,Нет сопоставимых данных по утилизации
+Utilization plan met,План утилизации выполнен
+Utilization within allowed shortfall,Утилизация в пределах допустимого отставания
+Utilization below allowed shortfall,Утилизация ниже допустимой границы

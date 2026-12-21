@@ -25,7 +25,7 @@ describe("Portal timesheet widgets", () => {
 		});
 		cy.get(chart).find(".timesheet-utilization-value").should(($labels) => {
 			const doc = $labels[0].ownerDocument;
-			const formatPercent = (value) => doc.defaultView.format_number(value, null, 2) + "%";
+			const formatPercent = (value) => doc.defaultView.format_number(value, null, Number.isInteger(value) ? 0 : 2) + "%";
 			const current = formatPercent(87.5);
 			expect(Array.from($labels, (label) => label.textContent)).to.deep.equal([
 				"—", "—", "0%", formatPercent(55), "—", current,
@@ -39,6 +39,21 @@ describe("Portal timesheet widgets", () => {
 			for (const label of $labels) {
 				expect(doc.defaultView.getComputedStyle(label).backgroundColor)
 					.to.equal("rgba(0, 0, 0, 0)");
+			}
+		});
+		cy.get(chart).find(".dx-spark > span").then(($bars) => {
+			const doc = $bars[0].ownerDocument;
+			const initialTheme = doc.documentElement.getAttribute("data-theme");
+			try {
+				for (const theme of ["light", "dark"]) {
+					doc.documentElement.dataset.theme = theme;
+					const colors = [2, 3, 5].map((index) => doc.defaultView.getComputedStyle($bars[index]).backgroundColor);
+					expect(new Set(colors).size, theme).to.equal(3);
+					expect(colors, theme).not.to.include("rgba(0, 0, 0, 0)");
+				}
+			} finally {
+				if (initialTheme == null) doc.documentElement.removeAttribute("data-theme");
+				else doc.documentElement.setAttribute("data-theme", initialTheme);
 			}
 		});
 	});

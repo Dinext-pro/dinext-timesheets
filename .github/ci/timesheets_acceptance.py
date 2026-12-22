@@ -2,15 +2,14 @@
 
 import json
 import os
-from pathlib import Path
 import runpy
 import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 from timesheets_bench import APP, BENCH, RECIPE, RUNTIME, restore
-
 
 BROWSER_TIMES = {
     "workflow_scenario_timesheets.js": 128, "timesheet_position_votes.js": 115,
@@ -51,6 +50,8 @@ def browser(bench, runner, group, artifacts):
 
     native = group == 4
     specs = runner["NATIVE_SPECS"][APP] if native else allocate(runner["SPECS"][APP], BROWSER_TIMES, 4)[group]
+    if group == 0:
+        specs = (*specs, "issue_form_layout.js")
     if not specs:
         raise RuntimeError("No Timesheets Cypress specs in this group")
     runner["NATIVE_SPECS" if native else "SPECS"][APP] = specs
@@ -78,7 +79,12 @@ def server(bench, runner, group, artifacts, source):
     if failures:
         raise RuntimeError("Failing Workflow server suites: " + ", ".join(failures))
     if group == 1:
-        bench.run(sys.executable, "-m", "unittest", "dinext_timesheets.tests.test_utp_edit_fixture", cwd=source)
+        bench.run(
+            sys.executable, "-m", "unittest",
+            "dinext_timesheets.tests.test_utp_edit_fixture",
+            "dinext_timesheets.tests.test_issue_form_layout",
+            cwd=source,
+        )
         for module, name, test in EXTRA_SERVER:
             report = artifacts / f"server-{name}.xml"
             arguments = ["--test", test] if test else []

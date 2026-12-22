@@ -1,7 +1,7 @@
 name: Prepare Timesheets CI images
 on:
   push:
-    branches: [develop]
+    branches: [feature/timesheets-ci-image-bootstrap]
     paths:
       - .github/dinext-ci.json
       - .github/ci/timesheets-pins.json
@@ -24,7 +24,9 @@ concurrency:
 jobs:
   prepare:
     name: Bench image (${{ matrix.profile }})
-    if: github.repository == 'Dinext-pro/dinext-timesheets' && github.ref == 'refs/heads/develop'
+    if: >-
+      github.repository == 'Dinext-pro/dinext-timesheets' &&
+      github.ref == 'refs/heads/feature/timesheets-ci-image-bootstrap' && github.actor_id == '132717451'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions:

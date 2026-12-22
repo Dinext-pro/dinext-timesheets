@@ -1,6 +1,10 @@
 name: Dinext acceptance
 on:
-  workflow_call: {}
+  workflow_call:
+    inputs:
+      workflow_image:
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       upgrade_only:
@@ -13,8 +17,9 @@ concurrency:
   group: workflow-acceptance-${{ github.ref }}-${{ inputs.upgrade_only || false }}
   cancel-in-progress: true
 jobs:
-  cypress:
-    name: Cypress acceptance
+  cypress-fresh:
+    name: Cypress acceptance (fresh Bench)
+    if: inputs.workflow_image == '' || inputs.upgrade_only
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     services:
@@ -140,5 +145,152 @@ jobs:
           path: |
             ${{ runner.temp }}/*-unit.xml
             ${{ runner.temp }}/workflow-acceptance/
+          if-no-files-found: error
+          retention-days: 14
+
+  client:
+    name: Timesheets client tests
+    if: inputs.workflow_image != '' && !inputs.upgrade_only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: node --test tests/js/*.test.cjs tests/js/*.test.mjs tests/client/*.test.cjs
+
+  prepared:
+    name: Timesheets ${{ matrix.suite }} group ${{ matrix.group }}
+    if: inputs.workflow_image != '' && !inputs.upgrade_only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: browser
+            group: 0
+          - suite: browser
+            group: 1
+          - suite: browser
+            group: 2
+          - suite: browser
+            group: 3
+          - suite: browser
+            group: 4
+          - suite: server
+            group: 0
+          - suite: server
+            group: 1
+    services:
+      mariadb:
+        image: mariadb:10.6
+        env:
+          MYSQL_ROOT_PASSWORD: ci
+          MYSQL_ROOT_HOST: '%'
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -h localhost -pci" --health-interval=10s --health-timeout=5s --health-retries=12
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Read the pinned Chrome version
+        id: pins
+        run: python3 .github/ci/timesheets_bench.py pins . >> "$GITHUB_OUTPUT"
+      - uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4
+        if: matrix.suite == 'browser'
+        id: chrome
+        with:
+          chrome-version: ${{ steps.pins.outputs.chrome_version }}
+      - name: Restore Bench and run the Timesheets group
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BENCH_IMAGE: ${{ inputs.workflow_image }}
+          SUITE: ${{ matrix.suite }}
+          GROUP: ${{ matrix.group }}
+          CHROME: ${{ steps.chrome.outputs.chrome-path }}
+        run: |
+          set -euo pipefail
+          [[ "$BENCH_IMAGE" =~ ^ghcr\.io/dinext-pro/dinext-timesheets-ci-bench@sha256:[0-9a-f]{64}$ ]]
+          mkdir -p "$RUNNER_TEMP/timesheets-group"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          browser=()
+          if [[ "$SUITE" = browser ]]; then
+            chrome=$(realpath -e -- "$CHROME")
+            browser=(--volume "$(dirname -- "$chrome"):/chrome:ro" --env "WORKFLOW_CHROME_PATH=/chrome/$(basename -- "$chrome")")
+          fi
+          docker run --rm --network host --shm-size 1g -e GITHUB_SHA \
+            --volume "$GITHUB_WORKSPACE:/source:ro" --volume "$RUNNER_TEMP/timesheets-group:/reports" \
+            "${browser[@]}" "$BENCH_IMAGE" python /source/.github/ci/timesheets_acceptance.py /source "$SUITE" "$GROUP" /reports
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: common-ci-${{ matrix.suite }}-${{ matrix.group }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/timesheets-group/
+          if-no-files-found: error
+          retention-days: 14
+
+  cypress:
+    name: Cypress acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    if: always()
+    needs: [cypress-fresh, client, prepared]
+    steps:
+      - name: Require the complete Timesheets acceptance result
+        env:
+          IMAGE: ${{ inputs.workflow_image }}
+          UPGRADE: ${{ inputs.upgrade_only || false }}
+          FRESH: ${{ needs.cypress-fresh.result }}
+          CLIENT: ${{ needs.client.result }}
+          GROUP_RESULT: ${{ needs.prepared.result }}
+        run: |
+          if [[ -z "$IMAGE" || "$UPGRADE" = true ]]; then
+            test "$FRESH" = success
+          else
+            test "$CLIENT" = success
+            test "$GROUP_RESULT" = success
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        if: inputs.workflow_image != '' && !inputs.upgrade_only
+        with:
+          persist-credentials: false
+      - name: Read the pinned report verifier
+        if: inputs.workflow_image != '' && !inputs.upgrade_only
+        id: pins
+        run: python3 .github/ci/timesheets_bench.py pins . >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        if: inputs.workflow_image != '' && !inputs.upgrade_only
+        with:
+          repository: Dinext-pro/dinext-common
+          ref: ${{ steps.pins.outputs.shared_ref }}
+          path: ci-support
+          persist-credentials: false
+          sparse-checkout: .github/ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: inputs.workflow_image != '' && !inputs.upgrade_only
+        with:
+          pattern: common-ci-*-attempt-*
+          path: ${{ runner.temp }}/timesheets-evidence
+      - name: Verify all Timesheets group reports for the current revision
+        if: inputs.workflow_image != '' && !inputs.upgrade_only
+        env:
+          PYTHONPATH: ci-support/.github/ci
+        run: python3 .github/ci/timesheets_evidence.py "$RUNNER_TEMP/timesheets-evidence" "$RUNNER_TEMP/workflow-acceptance"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: inputs.workflow_image != '' && !inputs.upgrade_only
+        with:
+          name: workflow-acceptance
+          path: ${{ runner.temp }}/workflow-acceptance/
+          overwrite: true
           if-no-files-found: error
           retention-days: 14

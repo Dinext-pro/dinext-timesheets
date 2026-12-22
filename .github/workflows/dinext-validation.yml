@@ -28,12 +28,50 @@ jobs:
           test "$GITHUB_REF" = "refs/tags/$GITHUB_REF_NAME"
   validation:
     name: Validation
-    uses: Dinext-pro/dinext-common/.github/workflows/dinext-reusable.yml@ebf810420404d802ecd1d11bf5f331dd70ebe492
+    needs: prepared-environment
+    if: '!cancelled()'
+    permissions:
+      contents: read
+      packages: read
+    uses: Dinext-pro/dinext-common/.github/workflows/dinext-reusable.yml@5afc3d2a6ee7d7a41c846940144ec7afd3c928d1
     with:
       support_ref: 9b134abaab24196f2af31602b53badb9e43c3f1c
       mode: frappe-app
       frontend_tests: false
+      app_unit_image: ${{ needs.prepared-environment.outputs.unit }}
+  prepared-environment:
+    name: Select verified Timesheets Bench images
+    if: >-
+      github.event_name == 'pull_request' && github.base_ref == 'develop' &&
+      (vars.DINEXT_TIMESHEETS_CI_ENABLED == 'true' ||
+       vars.DINEXT_TIMESHEETS_CI_PILOT_PR == format('{0}', github.event.pull_request.number))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      unit: ${{ steps.images.outputs.unit }}
+      workflow: ${{ steps.images.outputs.workflow }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify the recipe and availability of both image digests
+        id: images
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TIMESHEETS_CI_IMAGES: ${{ vars.DINEXT_TIMESHEETS_CI_IMAGES }}
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin || true
+          python3 .github/ci/timesheets_bench.py resolve . >> "$GITHUB_OUTPUT"
   acceptance:
     name: Acceptance
-    if: github.event_name == 'pull_request'
+    needs: prepared-environment
+    if: github.event_name == 'pull_request' && !cancelled()
+    permissions:
+      contents: read
+      packages: read
     uses: ./.github/workflows/dinext-acceptance.yml
+    with:
+      workflow_image: ${{ needs.prepared-environment.outputs.workflow }}

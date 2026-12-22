@@ -78,7 +78,6 @@ export function resetTimesheetRuntime(frm) {
 	frm._ut_chrome_inflight = false;
 	frm._ut_dash_gen = 0;
 	frm._ut_wf_gen = 0;
-	frm._ut_wf_button_labels = [];
 	document.body.classList.remove("ut-show-connections");
 	frm.dashboard?.links_area?.hide?.();
 }

@@ -1,0 +1,102 @@
+{
+ "doctype": "DocType",
+ "name": "Timesheet Workflow Management Rule",
+ "module": "Dinext Timesheets",
+ "istable": 1,
+ "grid_page_length": 50,
+ "engine": "InnoDB",
+ "field_order": [
+  "workflow",
+  "transition_uuid",
+  "operation",
+  "scope",
+  "authority_date",
+  "action",
+  "from_state",
+  "to_state",
+  "allowed_role"
+ ],
+ "fields": [
+  {
+   "fieldname": "workflow",
+   "fieldtype": "Link",
+   "label": "Workflow",
+   "options": "Workflow",
+   "read_only": 1,
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "transition_uuid",
+   "fieldtype": "Autocomplete",
+   "label": "Transition",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "operation",
+   "fieldtype": "Select",
+   "label": "Operation",
+   "options": "Submit\nReturn to Editing",
+   "read_only": 1,
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "scope",
+   "fieldtype": "Select",
+   "label": "Scope",
+   "options": "Worker\nWorker and Team Lead",
+   "default": "Worker and Team Lead",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "authority_date",
+   "fieldtype": "Select",
+   "label": "Team Lead at",
+   "options": "Period Start\nPeriod End",
+   "default": "Period End",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "action",
+   "fieldtype": "Data",
+   "label": "Action",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "from_state",
+   "fieldtype": "Data",
+   "label": "From State",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "to_state",
+   "fieldtype": "Data",
+   "label": "To State",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "allowed_role",
+   "fieldtype": "Data",
+   "label": "Allowed Role",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 2
+  }
+ ],
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "idx",
+ "sort_order": "ASC"
+}

@@ -1,0 +1,30 @@
+.timesheet-utilization-chart {
+	min-inline-size: 0;
+	max-inline-size: 100%;
+	overflow-x: auto;
+
+	.dx-spark {
+		min-inline-size: max-content;
+
+		> span {
+			display: flex;
+			align-items: flex-end;
+			justify-content: center;
+			min-inline-size: max-content;
+		}
+	}
+
+	.timesheet-utilization-value {
+		margin: 0 3px 2px;
+		color: var(--neutral-black, #000);
+		font-size: var(--text-xs, 0.75rem);
+		line-height: 1.25;
+		white-space: nowrap;
+
+		&.above-bar {
+			position: relative;
+			inset-block-end: 100%;
+			color: var(--heading-color);
+		}
+	}
+}

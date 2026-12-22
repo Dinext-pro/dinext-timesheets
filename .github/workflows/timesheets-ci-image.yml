@@ -1,0 +1,145 @@
+name: Prepare Timesheets CI images
+on:
+  push:
+    branches: [develop]
+    paths:
+      - .github/dinext-ci.json
+      - .github/ci/timesheets-pins.json
+      - .github/ci/timesheets_bench.py
+      - .github/workflows/dinext-validation.yml
+      - .github/workflows/dinext-acceptance.yml
+      - .github/workflows/timesheets-ci-image.yml
+      - pyproject.toml
+      - requirements.txt
+      - setup.py
+      - setup.cfg
+      - package.json
+      - yarn.lock
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: timesheets-ci-images-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  prepare:
+    name: Bench image (${{ matrix.profile }})
+    if: github.repository == 'Dinext-pro/dinext-timesheets' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: unit
+            python: '3.11'
+            node: '20'
+          - profile: workflow
+            python: '3.12'
+            node: '22'
+    services:
+      mariadb:
+        image: mariadb:10.6
+        env:
+          MYSQL_ROOT_PASSWORD: ci
+          MYSQL_ROOT_HOST: '%'
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -h localhost -pci" --health-interval=10s --health-timeout=5s --health-retries=12
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Read pinned CI sources
+        id: pins
+        run: python3 .github/ci/timesheets_bench.py pins . >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Dinext-pro/dinext-common
+          ref: ${{ steps.pins.outputs.shared_ref }}
+          path: shared-ci
+          persist-credentials: false
+          sparse-checkout: .github/ci
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Dinext-pro/dinext-common
+          ref: ${{ steps.pins.outputs.unit_ref }}
+          path: unit-ci
+          persist-credentials: false
+          sparse-checkout: .github/ci
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Dinext-pro/dinext-common
+          ref: ${{ steps.pins.outputs.workflow_support_ref }}
+          path: workflow-support
+          persist-credentials: false
+          sparse-checkout: .github/ci
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Dinext-pro/dinext-common
+          ref: ${{ steps.pins.outputs.workflow_ref }}
+          path: workflow-ci
+          persist-credentials: false
+          sparse-checkout: .github/ci
+      - name: Build and restore the synthetic dependency prefix
+        env:
+          PROFILE: ${{ matrix.profile }}
+          PYTHON_VERSION: ${{ matrix.python }}
+          NODE_VERSION: ${{ matrix.node }}
+        run: |
+          set -euo pipefail
+          repo=ghcr.io/dinext-pro/dinext-timesheets-ci-bench
+          image="$repo:${PROFILE}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          key=$(python3 .github/ci/timesheets_bench.py key .)
+          docker build --build-arg "PYTHON_VERSION=$PYTHON_VERSION" --build-arg "NODE_VERSION=$NODE_VERSION" \
+            --file shared-ci/.github/ci/common-bench.Dockerfile --tag timesheets-toolchain shared-ci/.github/ci
+          container=$(docker create --network host -e GITHUB_SHA --volume "$GITHUB_WORKSPACE:/source:ro" \
+            --volume "$GITHUB_WORKSPACE/shared-ci/.github/ci:/inputs/shared:ro" \
+            --volume "$GITHUB_WORKSPACE/unit-ci/.github/ci:/inputs/unit:ro" \
+            --volume "$GITHUB_WORKSPACE/workflow-support/.github/ci:/inputs/workflow-support:ro" \
+            --volume "$GITHUB_WORKSPACE/workflow-ci/.github/ci:/inputs/workflow:ro" \
+            timesheets-toolchain python /source/.github/ci/timesheets_bench.py prepare /source "$PROFILE")
+          trap 'docker rm "$container" >/dev/null' EXIT
+          docker start --attach "$container"
+          test "$(docker inspect --format '{{.State.ExitCode}}' "$container")" = 0
+          changes=()
+          if [[ "$PROFILE" = unit ]]; then
+            changes+=(--change 'CMD ["python", "/source/.github/ci/timesheets_bench.py", "unit", "/source", "/reports"]')
+          fi
+          docker commit "${changes[@]}" \
+            --change 'LABEL org.opencontainers.image.source=https://github.com/Dinext-pro/dinext-timesheets' \
+            --change "LABEL org.dinext.ci.key=$key org.dinext.ci.profile=$PROFILE" "$container" "$image"
+          docker run --rm --network host -e GITHUB_SHA --volume "$GITHUB_WORKSPACE:/source:ro" \
+            "$image" python /source/.github/ci/timesheets_bench.py restore /source "$PROFILE"
+          {
+            echo "TIMESHEETS_IMAGE=$image"
+            echo "TIMESHEETS_KEY=$key"
+          } >> "$GITHUB_ENV"
+      - name: Publish the verified Bench environment by digest
+        env:
+          PROFILE: ${{ matrix.profile }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$TIMESHEETS_IMAGE"
+          reference=$(docker image inspect "$TIMESHEETS_IMAGE" --format '{{range .RepoDigests}}{{println .}}{{end}}' \
+            | grep -E '^ghcr\.io/dinext-pro/dinext-timesheets-ci-bench@sha256:[a-f0-9]{64}$')
+          python3 - "$TIMESHEETS_KEY" "$PROFILE" "$reference" > "$RUNNER_TEMP/$PROFILE.json" <<'PYTHON'
+          import json
+          import sys
+
+          key, profile, reference = sys.argv[1:]
+          print(json.dumps({"key": key, profile: reference}))
+          PYTHON
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: timesheets-image-${{ matrix.profile }}
+          path: ${{ runner.temp }}/${{ matrix.profile }}.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14

@@ -16,19 +16,25 @@ def assemble(groups, output, revision):
     verify_groups(groups, SUITES, revision)
     output.mkdir(parents=True, exist_ok=True)
     revisions = None
+    installed = None
     for suite, count in SUITES.items():
         for group in range(count):
             prefix = f"common-ci-{suite}-{group}-attempt-"
             attempt = max((path for path in groups.glob(prefix + "*") if path.name.removeprefix(prefix).isdigit()),
                           key=lambda path: int(path.name.removeprefix(prefix)))
             current = json.loads((attempt / "revisions.json").read_text())
-            if current.get("dinext_timesheets") != revision or (revisions is not None and revisions != current):
+            actual = json.loads((attempt / "installed-revisions.json").read_text())
+            if (current.get("dinext_timesheets") != revision or actual.get("dinext_timesheets") != revision
+                    or any(current.get(app) != sha for app, sha in actual.items())
+                    or (revisions is not None and (revisions, installed) != (current, actual))):
                 raise ValueError(f"Dependency revisions differ in {attempt.name}")
             revisions = current
+            installed = actual
             for report in attempt.glob("*.xml"):
                 with (output / report.name).open("xb") as destination, report.open("rb") as source:
                     shutil.copyfileobj(source, destination)
     (output / "revisions.json").write_text(json.dumps(revisions, indent=2) + "\n")
+    (output / "installed-revisions.json").write_text(json.dumps(installed, indent=2) + "\n")
 
 
 if __name__ == "__main__":

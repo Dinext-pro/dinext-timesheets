@@ -98,15 +98,19 @@ def main():
     bench.site("execute", "erpnext.setup.utils.before_tests")
     artifacts.mkdir(exist_ok=True, parents=True)
     order = json.loads(RECIPE.read_text())["order"]
-    revisions = {
+    installed = {
         app: subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=BENCH / "apps" / app, text=True).strip()
         for app in ("frappe", *order)
     }
-    (artifacts / "revisions.json").write_text(json.dumps(revisions, indent=2) + "\n")
     with tempfile.TemporaryDirectory() as directory:
         runner = load_runner(Path(directory))
+        pins = json.loads((source / ".github/ci/timesheets-pins.json").read_text())
+        revisions = runner["DEPENDENCIES"] | {"dinext_common": pins["workflow_ref"], APP: os.environ["GITHUB_SHA"]}
+        if any(revisions.get(app) != revision for app, revision in installed.items()):
+            raise RuntimeError("Installed Workflow revisions differ from the pinned acceptance catalog")
+        (artifacts / "revisions.json").write_text(json.dumps(revisions, indent=2) + "\n")
+        (artifacts / "installed-revisions.json").write_text(json.dumps(installed, indent=2) + "\n")
         if suite == "browser":
-            pins = json.loads((source / ".github/ci/timesheets-pins.json").read_text())
             version = subprocess.check_output([os.environ["WORKFLOW_CHROME_PATH"], "--version"], text=True)
             if not version.strip().startswith(f"Google Chrome for Testing {pins['chrome_version']}"):
                 raise RuntimeError(f"Expected pinned Chrome for Testing {pins['chrome_version']}")

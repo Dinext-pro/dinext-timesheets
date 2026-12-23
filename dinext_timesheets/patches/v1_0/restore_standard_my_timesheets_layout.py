@@ -39,6 +39,22 @@ def _is_earlier_standard(workspace, standard, before, expected):
 	return True
 
 
+def _load_missing_widgets(standard):
+	# The standard dashboard sync runs after post-model patches.
+	for table, doctype in (("number_cards", "Number Card"), ("charts", "Dashboard Chart")):
+		folder = frappe.scrub(doctype)
+		for row in standard[table]:
+			name = row[TABLES[table]]
+			if frappe.db.exists(doctype, name):
+				continue
+			slug = frappe.scrub(name)
+			for module in ("dinext_timesheets", "dinext_projects_pl"):
+				definition = frappe.get_module_path(module, folder, slug, f"{slug}.json")
+				if Path(definition).is_file():
+					frappe.reload_doc(module, folder, slug, force=True)
+					break
+
+
 def execute():
 	if not frappe.db.exists("Workspace", WORKSPACE):
 		return
@@ -57,6 +73,7 @@ def execute():
 	if not _is_earlier_standard(workspace, standard, before, expected):
 		return
 
+	_load_missing_widgets(standard)
 	workspace.content = standard["content"]
 	for table in TABLES:
 		workspace.set(table, standard[table])

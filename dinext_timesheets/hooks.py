@@ -46,8 +46,9 @@ fixtures = [
     },
     {
         "doctype": "Property Setter",
-        "filters": [
-            ["module", "in", ["Dinext Timesheets"]]
+        "or_filters": [
+            ["module", "in", ["Dinext Timesheets"]],
+            ["name", "in", ["Issue-main-field_order"]],
         ]
     },
     {

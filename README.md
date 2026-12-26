@@ -110,7 +110,7 @@ The site update sequence (frontend build → `bench build` → `clear-cache`) is
 
 ### Utilization and working hours in the Portal
 
-Open **My Cabinet** for your figures or **My Team** for the direct and indirect reports you can access. The widgets require a version of Dinext Common with cabinet insights. They respect list and document permissions for employees, workers and timesheets. The working hours widget is available independently of the Worker utilization table.
+Open **My Cabinet** for your figures or **My Team** for the direct and indirect reports you can access. The four widgets require [Dinext Portal](https://github.com/Dinext-pro/dinext-portal). Timesheet entry and approval work independently of Portal. They respect list and document permissions for employees, workers and timesheets. The working hours widget is available independently of the Worker utilization table.
 
 Use the arrows to change the month. The start date assigns the entire timesheet to one month, even if it ends in the next one. The hours widget compares recorded hours with required hours across all visible statuses or the status selected in the Dashboard editor. Expand a team member to see their timesheets and open a source document.
 

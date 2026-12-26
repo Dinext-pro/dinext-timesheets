@@ -91,7 +91,7 @@ class TestCabinetTotals(unittest.TestCase):
 		self.assertIsNone(portal.effective_plan([(JAN, None, None)], JAN))
 
 	def test_provider_preserves_hub_and_adds_separate_options(self):
-		if portal.data is None:
+		if "dinext_portal" not in frappe.get_installed_apps():
 			self.assertEqual(dashboard.provide()["sources"]["Dinext"]["items"], dashboard.CARDS)
 			self.assertNotIn("patches", dashboard.provide())
 			registry = Mock(CABINET="My Cabinet", TEAM="My Team")
@@ -99,7 +99,7 @@ class TestCabinetTotals(unittest.TestCase):
 			with patch.object(frappe, "_", side_effect=lambda text, **kwargs: text):
 				provider = dashboard.cabinet_widgets(registry)
 		else:
-			from dinext_common.portal.cabinets import registry
+			from dinext_portal.integrations import registry
 
 			with patch.object(registry, "INSIGHTS_VERSION", 0, create=True):
 				self.assertEqual(dashboard.provide()["sources"]["Dinext"]["items"], dashboard.CARDS)

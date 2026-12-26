@@ -15,11 +15,11 @@ from dinext_timesheets.timesheet_status import (
 )
 
 try:
-	from dinext_common.portal.cabinets import data, widgets
+	from dinext_portal.integrations import data, widgets
 except ModuleNotFoundError as error:
-	if error.name not in {"dinext_common.portal", "dinext_common.portal.cabinets"}:
+	if error.name != "dinext_portal":
 		raise
-	# The dashboard provider omits cabinet widgets on these versions.
+	# The dashboard provider omits cabinet widgets when Portal is absent.
 	data = widgets = None
 
 SHEET = "User Timesheet"

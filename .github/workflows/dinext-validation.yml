@@ -35,7 +35,7 @@ jobs:
       packages: read
     uses: Dinext-pro/dinext-common/.github/workflows/dinext-reusable.yml@5afc3d2a6ee7d7a41c846940144ec7afd3c928d1
     with:
-      support_ref: 9b134abaab24196f2af31602b53badb9e43c3f1c
+      support_ref: eea283bb8b15e0a5bce59067fdffbafbe97bbdd6
       mode: frappe-app
       frontend_tests: false
       app_unit_image: ${{ needs.prepared-environment.outputs.unit }}

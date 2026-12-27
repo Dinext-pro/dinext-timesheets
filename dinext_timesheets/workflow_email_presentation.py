@@ -1,12 +1,11 @@
 """Project authorized workflow mail rows into the Timesheets email layout."""
 
-from frappe import _
-
+from dinext_common.email_localization import email_translator
 from dinext_common.workflow_approval.email_presentation import date_label, document_summary, full_name, number_label
 
 
 def hours_breakdown(details, user):
-	unit = _("h", context="WorkflowTimesheetHours")
+	unit = email_translator(user)("h", context="WorkflowTimesheetHours")
 	entries = []
 	for item in details or []:
 		hours = float(item.get("hours") or 0)
@@ -22,6 +21,7 @@ def timesheet_deadline_groups(rows, user):
 	"""One permitted parent, with each approver's earliest missed deadline."""
 	from dinext_common.workflow_approval.notifications import _aware_utc
 
+	_ = email_translator(user)
 	sheets = {}
 	for row in rows:
 		if not row.get("timesheet_name"):
@@ -31,7 +31,7 @@ def timesheet_deadline_groups(rows, user):
 			dict(
 				name=row["timesheet_name"],
 				link=row["link"],
-				author_name=full_name(row.get("author")),
+				author_name=full_name(row.get("author"), translate=_),
 				title=_("Timesheet")
 				+ " · "
 				+ date_label(row.get("period_from"), user, date_only=True)
@@ -61,12 +61,13 @@ def timesheet_deadline_groups(rows, user):
 
 
 def timesheet_groups(rows, user):
+	_ = email_translator(user)
 	authors = {}
 	for row in rows:
 		if not row.get("timesheet_name"):
 			continue
 		author = row.get("author") or ""
-		group = authors.setdefault(author, dict(author_name=full_name(author), sheets={}))
+		group = authors.setdefault(author, dict(author_name=full_name(author, translate=_), sheets={}))
 		sheet = group["sheets"].setdefault(
 			row["timesheet_name"],
 			dict(
@@ -121,6 +122,7 @@ def _with_hours(row, user):
 
 def present_email(template_name, context, user):
 	"""Extend the common layout while keeping the fields used by saved templates."""
+	_ = email_translator(user)
 	rows = [_with_hours(row, user) if row.get("timesheet_name") else row for row in context["rows"]]
 	timesheet_rows = [row for row in rows if row.get("timesheet_name")]
 	is_timesheet = "Timesheet" in template_name or bool(context.get("timesheet_link")) or bool(timesheet_rows)
@@ -148,9 +150,9 @@ def present_email(template_name, context, user):
 	else:
 		summary = _("Timesheet") + ": 1"
 	if ungrouped_rows and (author_groups or overdue_timesheets):
-		summary += " · " + document_summary(ungrouped_rows)
+		summary += " · " + document_summary(ungrouped_rows, translate=_)
 	elif ungrouped_rows:
-		summary = document_summary(ungrouped_rows)
+		summary = document_summary(ungrouped_rows, translate=_)
 	if state and not author_groups:
 		summary += " — " + _(state)
 

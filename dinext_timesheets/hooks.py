@@ -192,6 +192,7 @@ before_migrate = [
 after_migrate = [
     "dinext_timesheets.install.after_migrate",
     "dinext_timesheets.patches.v1_0.migrate_timesheet_management_votes.reconcile_after_migrate",
+    "dinext_timesheets.setup.email_notifications.reconcile_email_defaults",
 ]
 after_sync = [
     "dinext_timesheets.setup.application_for_leave.disable_superseded_server_scripts",

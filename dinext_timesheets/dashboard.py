@@ -1,5 +1,7 @@
 """Navigation and Portal widgets contributed to Dinext Dashboard."""
 
+import frappe
+
 CARDS = (
 	{
 		"section": "My Work",
@@ -17,12 +19,10 @@ def provide():
 		"priority": 40,
 		"sources": {"Dinext": {"items": CARDS}},
 	}
-	try:
-		from dinext_common.portal.cabinets import registry
-	except ModuleNotFoundError as error:
-		if error.name not in {"dinext_common.portal", "dinext_common.portal.cabinets"}:
-			raise
+	if "dinext_portal" not in frappe.get_installed_apps():
 		return result
+	from dinext_portal.integrations import registry
+
 	if getattr(registry, "INSIGHTS_VERSION", 0) >= 1:
 		result.update(cabinet_widgets(registry))
 	return result

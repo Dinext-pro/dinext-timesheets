@@ -49,11 +49,17 @@ class TestTimesheetsEmailLocalization(FrappeTestCase):
 					)
 					context = {"doc": doc, "alert": rule, "comments": []}
 					rule.load_standard_properties(context)
+					footer = []
+
+					def capture(**kwargs):
+						footer.append(frappe.local.lang)
+
 					with (
 						patch("frappe.core.doctype.communication.email._make", return_value={"name": "synthetic"}),
-						patch.object(frappe, "sendmail") as send,
+						patch.object(frappe, "sendmail", side_effect=capture) as send,
 					):
 						rule.send_an_email(doc, context)
+					self.assertEqual(footer, [language])
 					self.assertEqual(send.call_args.kwargs["recipients"], [user.name])
 					self.assertIn(subject, send.call_args.kwargs["subject"])
 					self.assertIn(heading, send.call_args.kwargs["message"])

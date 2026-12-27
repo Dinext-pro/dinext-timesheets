@@ -5,6 +5,9 @@
   "gitflow": true,
   "frontend_tests": false,
   "skip_test_records": true,
+  "dependency_revisions": {
+    "dinext_common": "e30723d04a86ed3894c4aa89f862af8288b1c5f0"
+  },
   "post_install": [
     "dinext_project_tasks_gantt",
     "dinext_goals",

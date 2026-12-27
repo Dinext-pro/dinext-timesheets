@@ -74,6 +74,7 @@ def prepare(source, profile):
     support = Path("/inputs/unit" if profile == "unit" else "/inputs/workflow-support")
     shutil.copyfile(support / "site_seed.py", RUNTIME / "site_seed.py")
     catalog = json.loads((support / "public-apps.json").read_text())
+    catalog["dinext_common"]["ci_sha"] = config["dependency_revisions"]["dinext_common"]
     settings = None
     if profile == "workflow":
         workflow = RUNTIME / "workflow"

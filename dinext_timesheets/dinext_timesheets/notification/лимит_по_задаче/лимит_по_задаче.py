@@ -1,5 +1,4 @@
-import frappe
+from dinext_common.email_localization import email_translator
 
 def get_context(context):
-	# do your magic here
-	pass
+	return {"email_translate": email_translator(context["doc"].allocated_to)}

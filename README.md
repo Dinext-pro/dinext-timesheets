@@ -169,6 +169,8 @@ Update Dinext Common and Timesheets together before migrating the site. Common s
 
 ### Workflow notifications and deadline control
 
+The standard task limit and unsubmitted timesheet email rules translate the subject and body for the user in the existing recipient field. They ship disabled. Approval, correction and deadline digest templates use the Common email translator and the site's outgoing mail settings.
+
 UTP and AFL inherit approval digests at `08:00, 17:00` and use separate correction mail in Rejected. UTP uses specialized Timesheet templates; AFL uses the general templates. Actual permissions and current creator flags are checked by Common before formation. The recipient's Workflow checkbox in Notification Settings controls ordinary and overdue emails.
 
 The ordinary UTP digest groups parents by author, retains canonical row numbers from the parent card and labels each position **project — task — role** with a parent-timesheet link. Pending position counts/hours are shown. A position total includes its nonzero detail hours and comments in stored order, including fractions. Correction mail identifies the rejected position and the exact return comment, with only a parent link and no transition buttons.

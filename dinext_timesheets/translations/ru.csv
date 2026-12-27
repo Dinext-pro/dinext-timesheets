@@ -372,3 +372,15 @@ No comparable utilization,Нет сопоставимых данных по ут
 Utilization plan met,План утилизации выполнен
 Utilization within allowed shortfall,Утилизация в пределах допустимого отставания
 Utilization below allowed shortfall,Утилизация ниже допустимой границы
+Attention! A project task has exceeded its limit.,Внимание! Превышен лимит по задаче проекта,Timesheet Notification
+Task limit exceeded!,Превышение лимита по задаче!,Timesheet Notification
+Project,Проект,Timesheet Notification
+Task,Задача,Timesheet Notification
+Role,Роль,Timesheet Notification
+Overrun,Превышение,Timesheet Notification
+Hours,Часы,Timesheet Notification
+Open timesheet,Перейти к табелю,Timesheet Notification
+ToDo,Задача,Timesheet Notification
+🟡 Complete and submit your timesheet,🟡 Заполните и отправьте ТШ,Timesheet Notification
+Please complete and submit last week's timesheet for approval!,"Пожалуйста, заполните и отправьте на согласование ТШ за прошлую неделю!",Timesheet Notification
+Current status,Текущий статус,Timesheet Notification

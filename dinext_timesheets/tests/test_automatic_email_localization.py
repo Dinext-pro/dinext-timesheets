@@ -88,4 +88,3 @@ class TestTimesheetsEmailLocalization(FrappeTestCase):
 		self.assertEqual(update.call_args.args[:2], ("Notification", names[0]))
 		self.assertEqual(changes["subject"], self.get_rule(names[0]).subject)
 		self.assertIsNone(changes["sender_email"])
-

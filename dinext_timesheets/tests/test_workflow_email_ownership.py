@@ -2,13 +2,11 @@
 
 import importlib
 import unittest
-from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
-from frappe import translate
 from jinja2 import Environment, FileSystemLoader
 
 from dinext_timesheets import hooks
@@ -26,7 +24,7 @@ def resolve(path):
 class TestWorkflowEmailOwnership(unittest.TestCase):
     def setUp(self):
         for context in (
-            patch.object(frappe, "local", SimpleNamespace(site="test-site")),
+            patch.object(frappe, "local", SimpleNamespace(site="test-site", lang="en")),
             patch.object(frappe, "get_hooks", lambda name: getattr(hooks, name, [])),
             patch.object(frappe, "get_attr", resolve),
         ):
@@ -124,6 +122,7 @@ class TestWorkflowEmailOwnership(unittest.TestCase):
     def render_mixed_digest(self, *, with_timesheets=True):
         import dinext_common
         import dinext_timesheets
+        from dinext_common import email_localization
         from dinext_common.workflow_approval import email_presentation
 
         environment = Environment(
@@ -144,9 +143,8 @@ class TestWorkflowEmailOwnership(unittest.TestCase):
         with (
             patch.object(frappe, "get_hooks", lambda name: getattr(hooks, name, []) if with_timesheets else []),
             patch.object(frappe, "render_template", lambda string, args: environment.from_string(string).render(args)),
-            patch.object(translate, "get_all_translations", return_value={}),
-            patch.object(email_presentation, "language_context", return_value=nullcontext()),
-            patch.object(email_presentation, "recipient_language", return_value="en"),
+            patch.object(frappe, "db", SimpleNamespace(get_single_value=lambda *args: "en")),
+            patch.object(email_localization, "get_all_translations", return_value={}),
         ):
             return email_presentation.render_standard("Dinext Workflow Digest", context, None)
 

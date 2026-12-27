@@ -31,4 +31,3 @@ def reconcile_email_defaults():
 		if changes:
 			frappe.db.set_value("Notification", name, changes, update_modified=False)
 			frappe.cache.hdel("notifications", rule.document_type)
-

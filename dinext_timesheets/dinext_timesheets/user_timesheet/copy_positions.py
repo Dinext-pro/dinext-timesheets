@@ -9,7 +9,7 @@ from frappe import _
 from frappe.utils import add_days, getdate
 
 from .permissions import assert_can_write_timesheet
-from .tasks import load_projects_remap2_customers
+from .tasks import assignment_source, load_projects_remap2_customers
 
 
 def build_response(success, message="", positions=None, duplicates=None, invalid=None):
@@ -52,18 +52,23 @@ def get_current_timesheet_name(doc=None):
 	return _parse_doc_name(doc_data)
 
 
-def _valid_task_ids_from_tree(tree):
+def _valid_items_from_tree(tree, owner):
 	valid = set()
 	for customer in tree or []:
 		for projects in customer.values():
 			for project in projects or []:
 				for item in project.get("tasks_issues") or []:
-					if item.get("tsdoctype") == "Task" and item.get("name"):
-						valid.add(item["name"])
+					if not item.get("name"):
+						continue
+					kind = item.get("tsdoctype")
+					if kind == "Task" or (
+						kind == "Issue" and assignment_source(kind, item["name"], owner, 1)[0] != "Issue"
+					):
+						valid.add((kind, item["name"], project["name"]))
 	return valid
 
 
-def get_valid_tasks_for_timesheet(timesheet):
+def get_valid_items_for_timesheet(timesheet):
 	template_name = (
 		frappe.db.get_value("Worker", {"wuser": timesheet.timesheet_from}, "wtimesheet_template")
 		or timesheet.ts_from_template
@@ -76,7 +81,11 @@ def get_valid_tasks_for_timesheet(timesheet):
 		timesheet.ts_valid_for,
 		timesheet.timesheet_from,
 	)
-	return _valid_task_ids_from_tree(tree)
+	return _valid_items_from_tree(tree, timesheet.timesheet_from)
+
+
+def get_valid_tasks_for_timesheet(timesheet):
+	return {name for doctype, name, _project in get_valid_items_for_timesheet(timesheet) if doctype == "Task"}
 
 
 def get_valid_tasks_from_request(valid_tasks=None):
@@ -136,20 +145,20 @@ def copy_from_previous_timesheet(doc=None):
 		fields=["document_type", "document_name", "user", "project", "project_role"],
 	)
 	existing_sigs = {_position_signature(ep) for ep in existing}
-	valid_tasks = get_valid_tasks_for_timesheet(current)
+	valid_items = get_valid_items_for_timesheet(current)
 
 	positions_to_copy = []
 	duplicates = []
 	invalid = []
 	for position in previous_positions:
-		if position.get("document_type") != "Task":
+		if position.get("document_type") not in ("Task", "Issue"):
 			continue
 		task_name = position.get("document_name")
 		sig = _position_signature(position)
 		if sig in existing_sigs:
 			duplicates.append(task_name)
 			continue
-		if task_name not in valid_tasks:
+		if (position.get("document_type"), task_name, position.get("project")) not in valid_items:
 			invalid.append(task_name)
 			continue
 		positions_to_copy.append(

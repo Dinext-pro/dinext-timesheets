@@ -68,6 +68,18 @@ def structure_project_tasks(proj_tasks):
     return ordered
 
 
+def assignment_provider(operation, **arguments):
+    """An installed app may map a work item to its active assignment."""
+    for callback in frappe.get_hooks("dinext_timesheet_assignment_providers"):
+        if (result := frappe.get_attr(callback)(operation, **arguments)) is not None:
+            return result
+
+
+def assignment_source(doctype, name, owner, included):
+    result = assignment_provider("source", doctype=doctype, name=name, owner=owner, included=included)
+    return result if result is not None else (doctype, name, included)
+
+
 def load_projects_remap2_customers(template_name, ts_start, ts_end, ts_owner):
     """
     Возвращает проекты, сгруппированные по клиентам, с задачами (Task) и запросами (Issue),
@@ -239,6 +251,12 @@ def load_projects_remap2_customers(template_name, ts_start, ts_end, ts_owner):
     # --- Получаем задачи и запросы (Task / Issue) — только для отфильтрованных проектов и видимых айтемов ---
     proj_names_list = [p.name for p in projects_filtered]
 
+    selection = assignment_provider(
+        "selection", owner=ts_owner, projects=proj_names_list,
+        tasks=visible_tasks, issues=visible_issues, doctypes=template_doctypes,
+    ) or {}
+    visible_tasks = selection.get("tasks", visible_tasks)
+    visible_issues = selection.get("issues", visible_issues)
     tasks_response = []
     if "Task" in template_doctypes and proj_names_list and visible_tasks:
         # Используем get_all с фильтрами; передаём списки как Python list
@@ -260,9 +278,9 @@ def load_projects_remap2_customers(template_name, ts_start, ts_end, ts_owner):
             limit=10000
         )
 
-    issues_response = []
+    issues_response = selection.get("issue_rows", [])
     if "Issue" in template_doctypes and proj_names_list and visible_issues:
-        issues_response = frappe.get_all(
+        issues_response += frappe.get_all(
             "Issue",
             fields=[
                 "name", "subject", "project", "custom_include", "status",

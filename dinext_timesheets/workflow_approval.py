@@ -305,7 +305,11 @@ def _validate_position_links(parent: object, position: object, template: object)
 	if not source or source.project != project_name:
 		errors.append(_("task or issue does not belong to the selected project"))
 	else:
-		if not cint(source.custom_include):
+		from .dinext_timesheets.user_timesheet.tasks import assignment_source
+
+		owner = str(_value(parent, "timesheet_from"))
+		target_type, target_name, included = assignment_source(document_type, document_name, owner, source.custom_include)
+		if not cint(included):
 			errors.append(_("task or issue is excluded from timesheets"))
 		if document_type == "Task":
 			if source.status in {"Cancelled", "Template"} or cint(source.is_milestone):
@@ -322,14 +326,13 @@ def _validate_position_links(parent: object, position: object, template: object)
 			)
 			if not start or start > date_to or not end or end < date_from:
 				errors.append(_("task is outside the timesheet period"))
-		owner = str(_value(parent, "timesheet_from"))
 		has_open_assignment = frappe.db.exists(
 			"ToDo",
 			{
 				"allocated_to": owner,
 				"status": "Open",
-				"reference_type": document_type,
-				"reference_name": document_name,
+				"reference_type": target_type,
+				"reference_name": target_name,
 			},
 		)
 		has_read_share = frappe.db.exists(
@@ -337,8 +340,8 @@ def _validate_position_links(parent: object, position: object, template: object)
 			{
 				"user": owner,
 				"read": 1,
-				"share_doctype": document_type,
-				"share_name": document_name,
+				"share_doctype": target_type,
+				"share_name": target_name,
 			},
 		)
 		if not (has_open_assignment or has_read_share):
